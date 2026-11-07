@@ -1,4 +1,5 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { undo } from "@codemirror/commands";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Unlike EditorPanel.test.tsx this suite runs the *real* CodeMirror view,
@@ -26,6 +27,7 @@ vi.mock("../../lib/api/journal", () => ({
 vi.mock("../../lib/api/attachments", () => ({
   attachmentsImport: vi.fn(),
   attachmentsImportBytes: vi.fn(),
+  attachmentsReadImage: vi.fn().mockResolvedValue("data:image/png;base64,AAA"),
 }));
 
 import { attachmentsImport } from "../../lib/api/attachments";
@@ -101,6 +103,50 @@ describe("EditorPanel with a real CodeMirror view", () => {
     expect(useEditorStore.getState().open?.content).toBe(
       "body!![a](attachments/a.png)",
     );
+  });
+
+  it("updates the live preview as Markdown is typed, then keeps the draft, cursor, and undo history across layout changes", () => {
+    const initial = "# Draft\n\n";
+    useEditorStore.getState().openNote("notes/draft.md", initial, "v1");
+    render(<EditorPanel />);
+    const originalView = view();
+    const viewer = screen.getByTestId("markdown-viewer");
+    typeAtEnd("**A new thought**");
+    expect(within(viewer).getByText("A new thought").tagName).toBe("STRONG");
+    expect(isDirty(useEditorStore.getState().open!)).toBe(true);
+    const cursor = originalView.state.selection.main.head;
+
+    act(() => screen.getByRole("button", { name: "View only" }).click());
+    expect(screen.getByTestId("editor-source")).not.toBeVisible();
+    expect(screen.getByTestId("markdown-viewer")).toBe(viewer);
+    expect(view()).toBe(originalView);
+    expect(view().state.readOnly).toBe(true);
+
+    act(() => screen.getByRole("button", { name: "Edit + preview" }).click());
+    expect(screen.getByTestId("editor-source")).toBeVisible();
+    expect(view()).toBe(originalView);
+    expect(view().state.readOnly).toBe(false);
+    expect(view().state.selection.main.head).toBe(cursor);
+    expect(useEditorStore.getState().open?.content).toBe(`${initial}**A new thought**`);
+    expect(mockedWrite).not.toHaveBeenCalled();
+
+    act(() => { expect(undo(view())).toBe(true); });
+    expect(view().state.doc.toString()).toBe(initial);
+    expect(within(viewer).queryByText("A new thought")).not.toBeInTheDocument();
+  });
+
+  it("applies live-preview task toggles to the editor and saves the complete unsaved document", async () => {
+    const initial = "---\ntitle: Tasks\n---\n- [ ] Follow up\n";
+    useEditorStore.getState().openNote("notes/tasks.md", initial, "v1");
+    render(<EditorPanel />);
+    typeAtEnd("\nMore unsaved writing");
+    act(() => screen.getByRole("checkbox", { name: "Mark task as done" }).click());
+    const expected = "---\ntitle: Tasks\n---\n- [x] Follow up\n\nMore unsaved writing";
+    expect(view().state.doc.toString()).toBe(expected);
+    expect(useEditorStore.getState().open?.content).toBe(expected);
+    expect(screen.getByRole("checkbox", { name: "Mark task as not done" })).toBeChecked();
+    await act(async () => { await flushPendingSave(); });
+    expect(mockedWrite).toHaveBeenCalledWith("notes/tasks.md", expected, "v1", null);
   });
 
   it("switching notes with a pending debounce writes the edits to the original path", async () => {

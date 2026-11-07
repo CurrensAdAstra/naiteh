@@ -1,8 +1,11 @@
 import { markdown } from "@codemirror/lang-markdown";
 import { Compartment, EditorState, type Extension } from "@codemirror/state";
+import { placeholder } from "@codemirror/view";
 import { EditorView, basicSetup } from "codemirror";
 import {
   BookOpen,
+  Blocks,
+  Columns2,
   MessageSquare,
   Paperclip,
   Pencil,
@@ -10,6 +13,8 @@ import {
   Star,
 } from "lucide-react";
 import {
+  lazy,
+  Suspense,
   useEffect,
   useMemo,
   useRef,
@@ -53,7 +58,16 @@ import { MarkdownViewer } from "./MarkdownViewer";
 import { TagsBar } from "./TagsBar";
 import styles from "./EditorPanel.module.css";
 
-export function EditorPanel() {
+const BlockEditor = lazy(() => import("./BlockEditor").then((module) => ({ default: module.BlockEditor })));
+
+function scratchpadExtensions(scratchpad: boolean): Extension {
+  return [
+    ...(scratchpad ? [placeholder("A thought, a task, a little room to think…")] : []),
+    EditorView.contentAttributes.of({ "aria-label": scratchpad ? "Scratchpad" : "Note editor" }),
+  ];
+}
+
+export function EditorPanel({ scratchpad = false }: { scratchpad?: boolean }) {
   const open = useEditorStore((s) => s.open);
   const revision = useEditorStore((s) => s.revision);
   const saveError = useEditorStore((s) =>
@@ -66,6 +80,8 @@ export function EditorPanel() {
   const setView = useEditorStore((s) => s.setView);
   const editorConfig = useSettingsStore(selectEditorConfig);
   const editorMode = useUIStore((s) => s.editorMode);
+  const blocks = useUIStore((s) => s.editorKind === "blocks");
+  const [blocksMounted, setBlocksMounted] = useState(blocks);
   const setEditorMode = useUIStore((s) => s.setEditorMode);
   const viewing = editorMode === "view";
   const locking = useAuthStore((s) => s.busy === "lock");
@@ -76,6 +92,9 @@ export function EditorPanel() {
   const viewRef = useRef<EditorView | null>(null);
   const wrapCompartmentRef = useRef<Compartment | null>(null);
   const readOnlyCompartmentRef = useRef<Compartment | null>(null);
+  const scratchpadCompartmentRef = useRef<Compartment | null>(null);
+  const scratchpadRef = useRef(scratchpad);
+  scratchpadRef.current = scratchpad;
 
   const editorKey = open?.key ?? null;
   const chatError =
@@ -96,8 +115,10 @@ export function EditorPanel() {
     const initial = useEditorStore.getState().open?.content ?? "";
     const wrapCompartment = new Compartment();
     const readOnlyCompartment = new Compartment();
+    const scratchpadCompartment = new Compartment();
     wrapCompartmentRef.current = wrapCompartment;
     readOnlyCompartmentRef.current = readOnlyCompartment;
+    scratchpadCompartmentRef.current = scratchpadCompartment;
     const initialWrap: Extension =
       useSettingsStore.getState().config?.editor.lineWrapping ?? true
         ? EditorView.lineWrapping
@@ -106,7 +127,7 @@ export function EditorPanel() {
     // task edits and AI replacements keep flowing through one document;
     // read-only there so a stray key can't type into it.
     const initialReadOnly: Extension =
-      useUIStore.getState().editorMode === "view" || useAuthStore.getState().busy === "lock"
+      useUIStore.getState().editorMode === "view" || useUIStore.getState().editorKind === "blocks" || useAuthStore.getState().busy === "lock"
         ? EditorState.readOnly.of(true)
         : [];
     const state = EditorState.create({
@@ -119,6 +140,7 @@ export function EditorPanel() {
         // lazy-load on first use (see lib/codeBlockLanguages).
         markdown({ codeLanguages: resolveFenceLanguage }),
         markdownKeymap(),
+        scratchpadCompartment.of(scratchpadExtensions(scratchpadRef.current)),
         wrapCompartment.of(initialWrap),
         readOnlyCompartment.of(initialReadOnly),
         editorAttachmentDrop({ onError: setAttachmentError }),
@@ -144,9 +166,21 @@ export function EditorPanel() {
       viewRef.current = null;
       wrapCompartmentRef.current = null;
       readOnlyCompartmentRef.current = null;
+      scratchpadCompartmentRef.current = null;
       if (useEditorStore.getState().view === view) setView(null);
     };
   }, [editorKey, revision, setContent, setView]);
+
+  // Home's labels and placeholder do not rebuild the document, so merely
+  // changing modes keeps the current cursor, selection and undo history.
+  useEffect(() => {
+    const view = viewRef.current;
+    const compartment = scratchpadCompartmentRef.current;
+    if (view === null || compartment === null) return;
+    view.dispatch({ effects: compartment.reconfigure(scratchpadExtensions(scratchpad)) });
+  }, [scratchpad]);
+
+  useEffect(() => { if (blocks) setBlocksMounted(true); }, [blocks]);
 
   // Live-apply the line-wrapping preference to the existing view.
   useEffect(() => {
@@ -168,14 +202,14 @@ export function EditorPanel() {
     if (view === null || compartment === null) return;
     view.dispatch({
       effects: compartment.reconfigure(
-        viewing || locking ? EditorState.readOnly.of(true) : [],
+        viewing || blocks || locking ? EditorState.readOnly.of(true) : [],
       ),
     });
-    if (!viewing && !locking) {
+    if (!viewing && !blocks && !locking) {
       view.requestMeasure();
       view.focus();
     }
-  }, [viewing, locking, editorKey, revision]);
+  }, [viewing, blocks, locking, editorKey, revision]);
 
   // Debounced autosave when the editor content drifts from disk. The
   // pending save lives in state/autosave (not in this effect), so it is
@@ -218,21 +252,28 @@ export function EditorPanel() {
   );
 
   return (
-    <div className={styles.panel} data-testid="editor-panel">
+    <div className={`${styles.panel} ${scratchpad ? styles.scratchpad : ""}`} data-testid="editor-panel">
       {open === null ? (
         <div className={styles.empty}>No note open</div>
       ) : (
         <>
           <div className={styles.toolbar}>
-            <span className={styles.path} title={headerLabel}>
-              {headerLabel}
-            </span>
+            {scratchpad ? (
+              <div className={styles.scratchpadHeading} title={headerLabel}>
+                <h2>Scratchpad</h2>
+                <p>Today’s journal · {open.source.kind === "journal" ? open.source.date : ""}</p>
+              </div>
+            ) : (
+              <span className={styles.path} title={headerLabel}>
+                {headerLabel}
+              </span>
+            )}
             <PinToggleButton />
             <AttachmentButton
-              readOnly={viewing}
+              readOnly={viewing || locking}
               onError={setAttachmentError}
             />
-            <EditModeToggleButton />
+            <EditorModeSelector />
             <ChatButton />
             <span
               className={
@@ -282,21 +323,47 @@ export function EditorPanel() {
             </div>
           )}
           <TagsBar />
-          {viewing && (
-            <MarkdownViewer
-              content={open.content}
-              docRelPath={open.source.relPath}
-              onChange={applyDocument}
-              onStartEditing={() => setEditorMode("edit")}
-            />
-          )}
           <div
-            ref={containerRef}
-            className={styles.editor}
-            style={editorStyle}
-            hidden={viewing}
-            data-testid="editor-source"
-          />
+            className={`${styles.documentPanes} ${!viewing && !blocks ? styles.documentSplit : ""}`}
+            data-testid="document-panes"
+            data-mode={editorMode}
+          >
+            <section className={styles.sourcePane} hidden={viewing} aria-label={blocks ? "Block editing" : "Markdown editor"}>
+              <div className={styles.paneHeader}>
+                <Pencil size={13} aria-hidden="true" /> Editor
+                <span className={styles.paneHint}>{blocks ? "Blocks" : "Markdown"}</span>
+              </div>
+              <div
+                ref={containerRef}
+                className={styles.editor}
+                style={editorStyle}
+                hidden={viewing || blocks}
+                data-testid="editor-source"
+              />
+              {(blocks || blocksMounted) && (
+                <div className={styles.blockEditorHost} hidden={!blocks || viewing} style={editorStyle}>
+                  <Suspense fallback={<p role="status">Loading block editor…</p>}>
+                    <BlockEditor key={`${editorKey}:${revision}`} docKey={open.key} content={open.content}
+                      active={blocks && !viewing && !locking} scratchpad={scratchpad} onError={setAttachmentError} />
+                  </Suspense>
+                </div>
+              )}
+            </section>
+            <section className={styles.viewerPane} hidden={blocks && !viewing} aria-label={viewing ? "Note viewer" : "Live preview"}>
+              {!viewing && (
+                <div className={styles.paneHeader}>
+                  <BookOpen size={13} aria-hidden="true" /> Preview
+                </div>
+              )}
+              <MarkdownViewer
+                content={open.content}
+                docRelPath={open.source.relPath}
+                onChange={applyDocument}
+                onStartEditing={() => setEditorMode("edit")}
+                preview={!viewing}
+              />
+            </section>
+          </div>
         </>
       )}
     </div>
@@ -491,30 +558,41 @@ function applyDocument(next: string) {
   }
 }
 
-function EditModeToggleButton() {
+function EditorModeSelector() {
   const editing = useUIStore((s) => s.editorMode === "edit");
-  const toggle = useUIStore((s) => s.toggleEditorMode);
+  const kind = useUIStore((s) => s.editorKind);
+  const setMode = useUIStore((s) => s.setEditorMode);
+  const setKind = useUIStore((s) => s.setEditorKind);
   return (
-    <button
-      type="button"
-      className={`${styles.modeToggle} ${editing ? styles.modeToggleOn : ""}`}
-      aria-pressed={editing}
-      aria-label={editing ? "Done editing" : "Edit note"}
-      title={
-        editing
-          ? "Show the rendered note (Ctrl+Shift+E)"
-          : "Edit the Markdown source (Ctrl+Shift+E)"
-      }
-      onClick={toggle}
-      data-testid="editor-mode-toggle"
-    >
-      {editing ? (
+    <div className={styles.modeSelector} role="group" aria-label="Document layout">
+      <button
+        type="button"
+        className={styles.modeButton}
+        aria-pressed={editing && kind === "markdown"}
+        title="Edit Markdown with a live preview beside it (Ctrl+Shift+E)"
+        onClick={() => { setKind("markdown"); setMode("edit"); }}
+        data-testid="editor-mode-edit"
+      >
+        <Columns2 size={14} aria-hidden="true" />
+        <span>Edit + preview</span>
+      </button>
+      <button type="button" className={styles.modeButton} aria-pressed={editing && kind === "blocks"}
+        title="Edit paragraphs, lists, equations and diagrams as blocks"
+        onClick={() => { setKind("blocks"); setMode("edit"); }} data-testid="editor-mode-blocks">
+        <Blocks size={14} aria-hidden="true" /><span>Blocks</span>
+      </button>
+      <button
+        type="button"
+        className={styles.modeButton}
+        aria-pressed={!editing}
+        title="Show only the rendered note (Ctrl+Shift+E)"
+        onClick={() => setMode("view")}
+        data-testid="editor-mode-view"
+      >
         <BookOpen size={14} aria-hidden="true" />
-      ) : (
-        <Pencil size={14} aria-hidden="true" />
-      )}
-      <span>{editing ? "Done" : "Edit"}</span>
-    </button>
+        <span>View only</span>
+      </button>
+    </div>
   );
 }
 

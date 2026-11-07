@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@tauri-apps/plugin-opener", () => ({
@@ -11,11 +11,13 @@ vi.mock("../../lib/openDocument", () => ({
   openDocument: vi.fn(),
   targetForRelPath: (relPath: string) => ({ kind: "note", relPath }),
 }));
+vi.mock("../../lib/renderMermaid", () => ({ renderMermaid: vi.fn() }));
 
 import { openUrl } from "@tauri-apps/plugin-opener";
 
 import { attachmentsReadImage } from "../../lib/api/attachments";
 import { openDocument } from "../../lib/openDocument";
+import { renderMermaid } from "../../lib/renderMermaid";
 import type { AppError } from "../../lib/types";
 import { clearViewerImageCache } from "../../lib/viewerImages";
 import { MarkdownViewer } from "../MarkdownViewer";
@@ -49,6 +51,7 @@ describe("MarkdownViewer", () => {
     mockedReadImage.mockReset();
     mockedReadImage.mockRejectedValue(notFound);
     mockedOpenDocument.mockReset();
+    vi.mocked(renderMermaid).mockReset().mockResolvedValue("<svg><text>Diagram ready</text></svg>");
   });
 
   it("renders chatgpt-md role headings as badges and keeps the separator", () => {
@@ -96,6 +99,44 @@ describe("MarkdownViewer", () => {
     expect(container.querySelector("script")).toBeNull();
     expect(container.innerHTML).not.toMatch(/onerror/i);
     expect(container.innerHTML).not.toMatch(/javascript:/i);
+  });
+
+  it("renders inline and display math locally without interpreting math inside code", () => {
+    const { container } = show("Inline $x^2$.\n\n$$\n\\frac{a}{b}\n$$\n\n```text\n$x$\n```\n");
+    expect(container.querySelectorAll(".katex")).toHaveLength(2);
+    expect(container.querySelectorAll(".katex-display")).toHaveLength(1);
+    expect(container.querySelector("pre")).toHaveTextContent("$x$");
+    expect(renderMermaid).not.toHaveBeenCalled();
+  });
+
+  it("renders Mermaid fences and keeps source available", async () => {
+    show("```mermaid\nflowchart LR\n A --> B\n```\n\nRest of note");
+    expect(await screen.findByRole("img", { name: "Rendered Mermaid diagram" })).toHaveTextContent("Diagram ready");
+    expect(renderMermaid).toHaveBeenCalledWith("flowchart LR\n A --> B");
+    expect(screen.getByText("Diagram source")).toBeInTheDocument();
+    expect(screen.getByText("Rest of note")).toBeInTheDocument();
+  });
+
+  it("isolates an invalid diagram and recovers when its source is corrected", async () => {
+    vi.mocked(renderMermaid).mockRejectedValueOnce(new Error("Syntax error"));
+    const { rerender } = show("```mermaid\ninvalid\n```\n\nOther writing");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Syntax error");
+    expect(screen.getByText("Other writing")).toBeInTheDocument();
+    rerender(<MarkdownViewer content={"```mermaid\nflowchart LR\n A --> B\n```"} docRelPath="notes/a.md" onChange={vi.fn()} onStartEditing={vi.fn()} />);
+    expect(await screen.findByRole("img", { name: "Rendered Mermaid diagram" })).toHaveTextContent("Diagram ready");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("ignores a delayed render after the diagram source has changed", async () => {
+    let finishOld!: (svg: string) => void;
+    vi.mocked(renderMermaid).mockReturnValueOnce(new Promise<string>((resolve) => { finishOld = resolve; }));
+    const { rerender } = show("```mermaid\nflowchart LR\n A --> B\n```");
+    await waitFor(() => expect(renderMermaid).toHaveBeenCalledTimes(1));
+    rerender(<MarkdownViewer content={"```mermaid\nflowchart LR\n B --> C\n```"} docRelPath="notes/a.md" onChange={vi.fn()} onStartEditing={vi.fn()} />);
+    expect(await screen.findByRole("img", { name: "Rendered Mermaid diagram" })).toHaveTextContent("Diagram ready");
+    await act(async () => { finishOld("<svg><text>Obsolete diagram</text></svg>"); });
+    expect(screen.getByRole("img", { name: "Rendered Mermaid diagram" })).toHaveTextContent("Diagram ready");
+    expect(screen.queryByText("Obsolete diagram")).not.toBeInTheDocument();
   });
 
   it("opens external links in the system browser, never in the webview", () => {

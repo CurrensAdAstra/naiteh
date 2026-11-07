@@ -16,6 +16,7 @@ vi.mock("codemirror", () => {
     focus = vi.fn();
     static lineWrapping = { extension: null };
     static updateListener = { of: () => null };
+    static contentAttributes = { of: () => null };
   }
   return { EditorView: MockEditorView, basicSetup: [] };
 });
@@ -47,6 +48,7 @@ vi.mock("../../lib/api/attachments", () => ({
     fileName: "screen-shot.png",
     markdown: "![screen shot](attachments/screen-shot.png)",
   }),
+  attachmentsReadImage: vi.fn().mockResolvedValue("data:image/png;base64,AAA"),
 }));
 
 import { attachmentsImport } from "../../lib/api/attachments";
@@ -151,36 +153,42 @@ describe("EditorPanel", () => {
     );
   });
 
-  it("Edit and Done switch between reading and editing in Calendar mode", () => {
+  it("offers explicit split-editing and viewer-only layouts in Calendar mode", () => {
     useEditorStore.setState({
       open: noteOpen("notes/x.md", "# Title\n\nbody", "# Title\n\nbody"),
     });
     useUIStore.setState({ editorMode: "view", viewMode: "calendar" });
     render(<EditorPanel />);
-    const button = screen.getByTestId("editor-mode-toggle");
-    expect(button).toHaveAttribute("aria-pressed", "false");
-    expect(button).toHaveTextContent("Edit");
-    expect(screen.getByTestId("markdown-viewer")).toBeInTheDocument();
+    const editButton = screen.getByRole("button", { name: "Edit + preview" });
+    const viewButton = screen.getByRole("button", { name: "View only" });
+    expect(screen.getByRole("group", { name: "Document layout" })).toBeInTheDocument();
+    expect(editButton).toHaveAttribute("aria-pressed", "false");
+    expect(viewButton).toHaveAttribute("aria-pressed", "true");
+    const viewer = screen.getByTestId("markdown-viewer");
     expect(screen.getByRole("heading", { name: "Title" })).toBeInTheDocument();
     expect(screen.getByTestId("editor-source")).not.toBeVisible();
 
     act(() => {
-      button.click();
+      editButton.click();
     });
     expect(useUIStore.getState().editorMode).toBe("edit");
-    expect(button).toHaveAttribute("aria-pressed", "true");
-    expect(button).toHaveTextContent("Done");
-    expect(screen.queryByTestId("markdown-viewer")).not.toBeInTheDocument();
+    expect(editButton).toHaveAttribute("aria-pressed", "true");
+    expect(viewButton).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByTestId("markdown-viewer")).toBe(viewer);
+    expect(screen.getByRole("region", { name: "Live preview" })).toBeVisible();
+    expect(screen.getByRole("region", { name: "Markdown editor" })).toBeVisible();
     expect(screen.getByTestId("editor-source")).toBeVisible();
     // Save status is shown in both modes.
     expect(screen.getByTestId("editor-status")).toHaveTextContent(/saved/i);
 
     act(() => {
-      screen.getByRole("button", { name: "Done editing" }).click();
+      viewButton.click();
     });
     expect(useUIStore.getState().editorMode).toBe("view");
     expect(useUIStore.getState().viewMode).toBe("calendar");
-    expect(screen.getByTestId("markdown-viewer")).toBeInTheDocument();
+    expect(screen.getByTestId("markdown-viewer")).toBe(viewer);
+    expect(screen.getByRole("region", { name: "Note viewer" })).toBeVisible();
+    expect(screen.queryByRole("region", { name: "Markdown editor" })).not.toBeInTheDocument();
     expect(screen.getByTestId("editor-source")).not.toBeVisible();
   });
 
@@ -192,6 +200,8 @@ describe("EditorPanel", () => {
       screen.getByRole("button", { name: /start writing/i }).click();
     });
     expect(useUIStore.getState().editorMode).toBe("edit");
+    expect(screen.getByRole("region", { name: "Live preview" })).toHaveTextContent("Your preview will appear here as you write.");
+    expect(screen.queryByRole("button", { name: /start writing/i })).not.toBeInTheDocument();
   });
 
   it("toggling a task in view mode edits the document and schedules a save", async () => {

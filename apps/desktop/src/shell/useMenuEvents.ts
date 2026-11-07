@@ -9,6 +9,7 @@ import { useUIStore, type ViewMode } from "../state/uiStore";
 // A Record keyed by ViewMode (rather than an array) makes the compiler
 // flag this table whenever a view mode is added or removed.
 const VIEW_MODES: Readonly<Record<ViewMode, true>> = {
+  home: true,
   journal: true,
   notes: true,
   calendar: true,
@@ -29,15 +30,15 @@ function isViewMode(value: unknown): value is ViewMode {
  * once at the app root. The menu owns the global keyboard shortcuts
  * (accelerators), so each click/shortcut arrives here as a `menu:*`
  * event:
- *   - `menu:view` (payload = mode) → switch panel (Cmd+1..6, one
- *     per view mode: journal, notes, calendar, search, tags, sync)
+ *   - `menu:view` (payload = mode) → Home (Cmd+0) or a panel (Cmd+1..6:
+ *     journal, notes, calendar, search, tags, sync)
  *   - `menu:command-palette` → open the palette (Cmd+P)
  *   - `menu:ai-chat-send` → chat: send the open note (Cmd+J)
  *   - `menu:ai-new-chat` → new chat note (Shift+Cmd+J)
  *   - `menu:ai-select-model` → model picker
  *   - `menu:ai-stop` → stop the streaming reply
- *   - `menu:toggle-edit` → switch the open note between the rendered
- *     view and the source editor (Shift+Cmd+E)
+ *   - `menu:toggle-edit` → switch between the viewer and the selected
+ *     Markdown or block editor (Shift+Cmd+E)
  *   - `menu:settings` → open the settings modal (Cmd+,)
  *   - `menu:new-note` / `menu:new-folder` → Notes panel prompts (Cmd+N /
  *     Shift+Cmd+N)

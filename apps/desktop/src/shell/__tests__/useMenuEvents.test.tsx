@@ -78,9 +78,10 @@ describe("useMenuEvents", () => {
     expect(useUIStore.getState().viewMode).toBe("journal");
   });
 
-  it("menu:view accepts exactly the six view modes (Cmd+1..6)", () => {
+  it("menu:view accepts Home (Cmd+0) and the six panels (Cmd+1..6)", () => {
     render(<Harness />);
     const modes: ViewMode[] = [
+      "home",
       "journal",
       "notes",
       "calendar",

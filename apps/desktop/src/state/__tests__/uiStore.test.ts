@@ -23,8 +23,10 @@ describe("uiStore", () => {
     });
   });
 
-  it("ViewMode union exposes the six documented modes", () => {
+  it("starts on Home and exposes the seven documented modes", () => {
+    expect(useUIStore.getInitialState().viewMode).toBe("home");
     const modes: ViewMode[] = [
+      "home",
       "journal",
       "notes",
       "calendar",
@@ -33,7 +35,7 @@ describe("uiStore", () => {
       "sync",
     ];
     // type-level: each literal must satisfy ViewMode (compile-time check).
-    expect(modes).toHaveLength(6);
+    expect(modes).toHaveLength(7);
   });
 
   it("setViewMode swaps the active mode", () => {

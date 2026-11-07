@@ -9,6 +9,7 @@ import type { LastOpened } from "../lib/types";
 import { startVaultWatch } from "../lib/vaultWatch";
 import { useEditorStore } from "../state/editorStore";
 import { useSyncStore } from "../state/syncStore";
+import { useUIStore } from "../state/uiStore";
 
 const SYNC_STATUS_REFRESH_MS = 30_000;
 
@@ -47,22 +48,26 @@ export function useWorkspaceLifecycle(): void {
 
   // 2. Restore last-opened.
   useEffect(() => {
+    // Home opens today's journal as its scratchpad instead. Do not race
+    // that request with a hidden last-opened document during startup.
+    if (useUIStore.getState().viewMode === "home") return;
     let cancelled = false;
+    const isRelevant = () => !cancelled && useUIStore.getState().viewMode !== "home";
     void (async () => {
       try {
         const state = await workspaceGet();
         const last = state.lastOpened;
-        if (last === null || cancelled) return;
+        if (last === null || !isRelevant()) return;
         // Don't clobber a note the user already opened during startup.
         // (A click that lands while this read is in flight also wins:
         // openDocument only applies the newest request.)
         if (useEditorStore.getState().open !== null) return;
         try {
-          await openDocument(targetForLastOpened(last));
+          await openDocument(targetForLastOpened(last), { isRelevant });
         } catch {
           // Stale entry — file probably deleted. Clear so it doesn't
           // resurface next session.
-          await workspaceSetLastOpened(null).catch(() => {});
+          if (isRelevant()) await workspaceSetLastOpened(null).catch(() => {});
         }
       } catch {
         // workspace.json unreadable for some reason — non-fatal.

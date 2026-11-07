@@ -124,6 +124,39 @@ describe("openDocument", () => {
     expect(useEditorStore.getState().open?.content).toBe("B body");
   });
 
+  it("an irrelevant background open cannot cancel a newer user request", async () => {
+    const pending = deferred<NoteDocument>();
+    mockedRead.mockReturnValue(pending.promise);
+    const opening = openDocument({ kind: "note", relPath: "notes/selected.md" });
+    await vi.waitFor(() => expect(mockedRead).toHaveBeenCalledWith("notes/selected.md"));
+
+    await expect(openDocument(
+      { kind: "note", relPath: "notes/_inbox/late-capture.md" },
+      { isRelevant: () => false },
+    )).resolves.toBe(false);
+
+    pending.resolve({ content: "Selected note", version: "v1" });
+    await expect(opening).resolves.toBe(true);
+    expect(mockedRead).toHaveBeenCalledTimes(1);
+    expect(useEditorStore.getState().open?.key).toBe("note:notes/selected.md");
+  });
+
+  it("an irrelevant background open leaves the current draft and pending save alone", async () => {
+    useEditorStore.getState().openNote("notes/current.md", "Saved", "v1");
+    useEditorStore.getState().setContent("Unsaved writing");
+    scheduleSave({ kind: "note", relPath: "notes/current.md" }, "Unsaved writing");
+
+    await expect(openDocument(
+      { kind: "note", relPath: "notes/_inbox/late-capture.md" },
+      { isRelevant: () => false },
+    )).resolves.toBe(false);
+
+    expect(mockedWrite).not.toHaveBeenCalled();
+    expect(mockedRead).not.toHaveBeenCalled();
+    expect(useEditorStore.getState().open?.content).toBe("Unsaved writing");
+    expect(isDirty(useEditorStore.getState().open!)).toBe(true);
+  });
+
   it("flushes the previous note's pending edits to its own path before switching", async () => {
     useEditorStore.getState().openNote("notes/a.md", "a", "v1");
     useEditorStore.getState().setContent("a-edited");

@@ -2,7 +2,7 @@
 title: "Concurrency & Safety"
 tags: [naiteh-wiki, safety, concurrency, privacy]
 created: 2026-06-28T00:00:00+09:00
-updated: 2026-10-17T12:00:00+09:00
+updated: 2026-10-25T16:00:00+09:00
 pinned: false
 ---
 
@@ -151,6 +151,14 @@ pinned: false
   keystrokes typed during an in-flight write stay dirty and go out next. A
   failed save is shown in the editor / status bar (`saveError`) and retried
   with backoff (2 s doubling to 60 s); edits are never discarded.
+- **Canonical Markdown across editors** — Tiptap block edits and CodeMirror
+  source edits use the same Markdown store, autosave and version checks. Tiptap
+  JSON is transient; front matter and untouched blocks are preserved. Opaque
+  syntax remains source-editable instead of being dropped. Mode switches do not
+  write files. A document-keyed bridge handles rich cursor insertion; other
+  helpers replace/append Markdown and update the visible editor without a
+  second edit. Block mode uses the exact store bytes because CodeMirror's text
+  representation normalizes line endings. Locking makes both editors read-only.
 - **Flush before switching**: deliberate transitions await `flushPendingSave()`
   first: opening another note or journal day
   (`lib/openDocument.ts`, which also applies only the **latest** open request

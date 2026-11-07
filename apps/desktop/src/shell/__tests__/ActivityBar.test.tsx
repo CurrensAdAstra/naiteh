@@ -10,6 +10,7 @@ import {
 import { ActivityBar } from "../ActivityBar";
 
 const EXPECTED_ORDER = [
+  "Home",
   "Journal",
   "Notes",
   "Calendar",
@@ -28,12 +29,12 @@ describe("ActivityBar", () => {
     });
   });
 
-  it("renders the six ViewMode icons (plus the Settings gear) in the documented order", () => {
+  it("renders the seven ViewMode icons (plus the Settings gear) in the documented order", () => {
     render(<ActivityBar />);
     const buttons = screen
       .getByRole("navigation", { name: /activity bar/i })
       .querySelectorAll("button");
-    expect(buttons).toHaveLength(7);
+    expect(buttons).toHaveLength(8);
     const labels = Array.from(buttons).map((b) => b.getAttribute("aria-label"));
     expect(labels).toEqual(EXPECTED_ORDER);
   });

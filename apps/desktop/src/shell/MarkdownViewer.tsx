@@ -12,7 +12,10 @@ import {
 import Markdown, { type Components, type ExtraProps } from "react-markdown";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
+import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
+import "katex/dist/katex.min.css";
 
 import { parseRoleHeading, roleLabel } from "../lib/chatMd/format";
 import { splitFrontMatterBody } from "../lib/frontMatter";
@@ -26,11 +29,12 @@ import { toggleTaskAt } from "../lib/markdownTasks";
 import { openDocument, targetForRelPath } from "../lib/openDocument";
 import { formatAppError, isAppError } from "../lib/types";
 import { loadVaultImage } from "../lib/viewerImages";
+import { MermaidDiagram } from "./MermaidDiagram";
 import styles from "./MarkdownViewer.module.css";
 
 /**
- * Rendered (read) view of the open Markdown document — what the editor
- * panel shows unless edit mode is on.
+ * Rendered view of the open Markdown document — a live preview beside
+ * the source editor in edit mode, or the full reading pane in view mode.
  *
  * - GitHub-flavored Markdown (tables, task lists, strikethrough,
  *   autolinks, footnotes). Raw HTML in a note is parsed and then
@@ -53,11 +57,20 @@ export interface MarkdownViewerProps {
   onChange: (nextContent: string) => void;
   /** Switch to the source editor (empty-note call to action). */
   onStartEditing: () => void;
+  /** Alongside the editor: show a preview-specific empty state. */
+  preview?: boolean;
 }
 
 // GitHub's sanitize schema, minus the `user-content-` id prefix: heading
 // ids are assigned by the `h1`–`h6` components below, after sanitizing.
-const SANITIZE_SCHEMA = { ...defaultSchema, clobberPrefix: "" };
+const SANITIZE_SCHEMA = {
+  ...defaultSchema,
+  clobberPrefix: "",
+  attributes: {
+    ...defaultSchema.attributes,
+    code: [["className", /^language-./, "math-inline", "math-display"]],
+  },
+};
 
 const TaskOffsetContext = createContext<number | null>(null);
 
@@ -66,6 +79,7 @@ export function MarkdownViewer({
   docRelPath,
   onChange,
   onStartEditing,
+  preview = false,
 }: MarkdownViewerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -160,6 +174,14 @@ export function MarkdownViewer({
           <table>{children}</table>
         </div>
       ),
+      pre: ({ node, children }) => {
+        const code = node?.children[0];
+        if (code?.type === "element" && code.tagName === "code" &&
+            Array.isArray(code.properties.className) && code.properties.className.includes("language-mermaid")) {
+          return <MermaidDiagram source={textOf(code as unknown as HastNode).replace(/\n$/, "")} />;
+        }
+        return <pre>{children}</pre>;
+      },
     };
 
     function toggleTask(itemOffset: number) {
@@ -208,7 +230,7 @@ export function MarkdownViewer({
   return (
     <div
       ref={containerRef}
-      className={styles.viewer}
+      className={`${styles.viewer} ${preview ? styles.preview : ""}`}
       data-testid="markdown-viewer"
     >
       {notice !== null && (
@@ -218,20 +240,22 @@ export function MarkdownViewer({
       )}
       {body.trim() === "" ? (
         <div className={styles.emptyNote}>
-          <p>This note is empty.</p>
-          <button
-            type="button"
-            className={styles.startButton}
-            onClick={onStartEditing}
-          >
-            Start writing
-          </button>
+          <p>{preview ? "Your preview will appear here as you write." : "This note is empty."}</p>
+          {!preview && (
+            <button
+              type="button"
+              className={styles.startButton}
+              onClick={onStartEditing}
+            >
+              Start writing
+            </button>
+          )}
         </div>
       ) : (
         <article className={styles.content}>
           <Markdown
-            remarkPlugins={[remarkGfm]}
-            rehypePlugins={[rehypeRaw, [rehypeSanitize, SANITIZE_SCHEMA]]}
+            remarkPlugins={[remarkGfm, remarkMath]}
+            rehypePlugins={[rehypeRaw, [rehypeSanitize, SANITIZE_SCHEMA], [rehypeKatex, { trust: false, strict: "ignore" }]]}
             components={components}
           >
             {body}

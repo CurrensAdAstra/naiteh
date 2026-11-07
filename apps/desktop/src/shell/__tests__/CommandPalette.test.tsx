@@ -32,6 +32,7 @@ describe("CommandPalette", () => {
 
     const input = screen.getByTestId("command-palette-input");
     fireEvent.keyDown(input, { key: "ArrowDown", bubbles: true });
+    fireEvent.keyDown(input, { key: "ArrowDown", bubbles: true });
     fireEvent.keyDown(input, { key: "Enter", bubbles: true });
 
     expect(useUIStore.getState().viewMode).toBe("notes");

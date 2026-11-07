@@ -208,6 +208,15 @@ describe("editorStore", () => {
         "---\npinned: true\n---\nbody",
       );
     });
+
+    it("clamps the source cursor to normalized text positions when replacing with CRLF Markdown", () => {
+      useEditorStore.getState().openNote("notes/x.md", "A long original paragraph", "v1");
+      view = mountRealView("A long original paragraph");
+      view.dispatch({ selection: { anchor: view.state.doc.length } });
+      expect(() => replaceWholeDocument("a\r\nb\r\nc")).not.toThrow();
+      expect(view.state.selection.main.head).toBe(view.state.doc.length);
+      expect(view.state.doc.toString()).toBe("a\nb\nc");
+    });
   });
 
   // ── versions / changed-on-disk conflicts ─────────────────────────────

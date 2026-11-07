@@ -10,6 +10,7 @@ import {
   Search,
   Eraser,
   Heading,
+  House,
   MessageSquare,
   MessageSquarePlus,
   Settings,
@@ -52,6 +53,7 @@ const VIEW_COMMANDS: readonly {
   detail: string;
   Icon: LucideIcon;
 }[] = [
+  { mode: "home", label: "Open Home", detail: "Storage overview, captures and scratchpad", Icon: House },
   { mode: "journal", label: "Open Journal", detail: "Go to journal", Icon: Notebook },
   { mode: "notes", label: "Open Notes", detail: "Browse folders", Icon: Folder },
   { mode: "calendar", label: "Open Calendar", detail: "Review timeline", Icon: Calendar },
@@ -165,10 +167,20 @@ export function CommandPalette() {
         label: editorMode === "view" ? "Edit Note" : "View Note",
         detail:
           editorMode === "view"
-            ? "Show the Markdown source editor"
-            : "Show the rendered note",
+            ? "Open the selected Markdown or block editor"
+            : "Show only the rendered note",
         Icon: editorMode === "view" ? Pencil : BookOpen,
         run: toggleEditorMode,
+      },
+      {
+        id: "edit-blocks",
+        label: "Edit as Blocks",
+        detail: "Edit paragraphs, lists, equations and diagrams as blocks",
+        Icon: Pencil,
+        run: () => {
+          useUIStore.getState().setEditorKind("blocks");
+          useUIStore.getState().setEditorMode("edit");
+        },
       },
     ],
     [

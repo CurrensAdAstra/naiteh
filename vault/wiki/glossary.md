@@ -2,7 +2,7 @@
 title: "Glossary"
 tags: [naiteh-wiki, glossary]
 created: 2026-06-28T00:00:00+09:00
-updated: 2026-10-12T12:00:00+09:00
+updated: 2026-10-25T16:00:00+09:00
 pinned: false
 ---
 
@@ -12,11 +12,12 @@ pinned: false
 |------|---------|
 | Vault | The user-chosen root folder containing all notes |
 | Journal entry | A `.md` file in `journal/`; one per local date |
-| Quick note | A note in `notes/_inbox/`, captured from journal mode |
+| Scratchpad | Home's editor for today's local-date journal entry, using normal autosave and conflict handling |
+| Quick note / Capture | A note in `notes/_inbox/`, captured from Home or Journal mode |
 | Note | Any Markdown file under `<vault>/notes/` |
 | Project | A user-defined folder under `<vault>/notes/`. No separate dir |
 | Sync | User-facing name for Git-backed backup/synchronization |
-| ViewMode | Which feature the List Panel is showing |
+| ViewMode | The active Home dashboard or feature panel (journal, notes, calendar, search, tags, sync) |
 | Timeline | Calendar mode's date-grouped list of notes/entries |
 | Clip | A web clipping: a note whose front matter has `source_url`, `clip_type`, or `imported_from: web-clipper`. Shown with a link icon and its source host on the day timeline (`docKind: "clip"`); never added to a calendar. See [Domain Model](domain-model.md#activity--timeline) |
 | Day timeline | Calendar mode's hour grid for one day: subscribed calendar events plus local markers for the day's notes, clips and journal entry, placed at their `created` time (else mtime). Toggle "Show notes & clips" |
@@ -37,7 +38,9 @@ pinned: false
 | Pending merge | A pull stopped on conflicts, recorded in `.naiteh/sync-state.json` (`SyncStatus.mergePending`); finished as a merge commit once every sidecar is resolved |
 | Hook | User-installed executable in `<app-config-dir>/hooks/` run after a note save, journal save, or sync |
 | Palette | One of the built-in color schemes (`appearance.palette`, e.g. `ocean`, `nord`) applied as CSS color tokens — see [App Config](app-config.md#appearance) |
-| View mode / Edit mode | How the editor panel shows the open note (`uiStore.editorMode`). **View** (default) renders the Markdown read-only — links, images, task checkboxes work; **Edit** shows the CodeMirror source. Opening a different note returns to view; new notes open in edit |
+| View mode / Edit mode | How the editor panel shows the open note (`uiStore.editorMode`). **View only** (default) shows rendered Markdown; editing uses the selected `editorKind`: **Edit + preview** (CodeMirror source beside live rendering) or **Blocks** (full-width Tiptap). Opening a different note returns to view; new notes open in edit |
+| Block editor | Tiptap editing of Markdown-compatible blocks; JSON is transient and the stored document remains Markdown. Source-editable opaque blocks preserve unsupported syntax |
+| Equation / Diagram block | Markdown math (`$...$` / `$$...$$`, rendered with KaTeX) or a fenced `mermaid` diagram. Block mode exposes source editing; view/source-preview modes render the same content |
 | Web clipping | Converting `text/html` pasted into the editor to Markdown according to the `clipping` settings — see [App Config](app-config.md#clipping) |
 | Calendar subscription | A read-only iCal feed (Google secret address, iCloud public `webcal://` link, any `.ics` URL) shown in the calendar panel; stored in `calendars.json` in the app-config dir. See [IPC API](ipc-api.md#calendar-subscriptions) |
 | Meeting note | A note under `notes/meetings/` whose front matter `event_id` links it to a calendar event (calendar panel: Add note) |

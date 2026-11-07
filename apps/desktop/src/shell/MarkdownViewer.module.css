@@ -1,8 +1,9 @@
-/* Rendered Markdown (view mode). Colors and fonts come from tokens only,
+/* Rendered Markdown (reading view and live preview). Colors and fonts come from tokens only,
    so every palette (incl. dark ones) restyles the viewer. */
 
 .viewer {
   flex: 1;
+  min-width: 0;
   min-height: 0;
   overflow: auto;
   background: var(--color-bg-editor);
@@ -32,6 +33,45 @@
 
 .content > :first-child {
   margin-top: 0;
+}
+
+.preview .content {
+  max-width: none;
+  padding: 16px 20px 32px;
+}
+
+.content :global(.katex-display) {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 4px 0;
+}
+
+.diagram {
+  margin: 16px 0;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  overflow: auto;
+}
+
+.diagramSvg > svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: auto;
+}
+
+.diagram summary {
+  margin-top: 8px;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.diagramError {
+  color: var(--color-danger);
+  font-size: 12px;
 }
 
 .content h1,

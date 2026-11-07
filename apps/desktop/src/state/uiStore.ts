@@ -2,6 +2,7 @@ import { create } from "zustand";
 
 // architecture.md "ViewMode" (UI Architecture)
 export type ViewMode =
+  | "home"
   | "journal"
   | "notes"
   | "calendar"
@@ -50,10 +51,12 @@ export interface ChatRequest {
 
 /**
  * How the open document is shown. `view` (the default) renders the
- * Markdown; `edit` shows the source editor. Opening a different document
+ * Markdown alone; `edit` uses `editorKind`: source + preview side by side,
+ * or a full-width block editor. Opening a different document
  * returns to `view` unless the opener asks for `edit` (new notes).
  */
 export type EditorMode = "view" | "edit";
+export type EditorKind = "markdown" | "blocks";
 
 interface UIState {
   viewMode: ViewMode;
@@ -72,6 +75,7 @@ interface UIState {
   /** The Obsidian-style settings modal overlays the whole shell. */
   settingsOpen: boolean;
   editorMode: EditorMode;
+  editorKind: EditorKind;
   pendingAction: PendingAction | null;
   /**
    * The vault file watcher reported an error (`vault:watch-error`): list
@@ -94,6 +98,7 @@ interface UIState {
   toggleCommandPalette: () => void;
   setSettingsOpen: (open: boolean) => void;
   setEditorMode: (mode: EditorMode) => void;
+  setEditorKind: (kind: EditorKind) => void;
   toggleEditorMode: () => void;
   /** Open the settings modal and queue the Evernote import flow there. */
   requestEvernoteImport: () => void;
@@ -117,7 +122,7 @@ interface UIState {
 }
 
 export const useUIStore = create<UIState>((set) => ({
-  viewMode: "journal",
+  viewMode: "home",
   listPanelWidth: LIST_PANEL_DEFAULT,
   dayTimelineWidth: DAY_TIMELINE_DEFAULT,
   dayTimelineHidden: false,
@@ -126,6 +131,7 @@ export const useUIStore = create<UIState>((set) => ({
   commandPaletteOpen: false,
   settingsOpen: false,
   editorMode: "view",
+  editorKind: "markdown",
   pendingAction: null,
   liveUpdatesUnavailable: null,
   notice: null,
@@ -147,6 +153,7 @@ export const useUIStore = create<UIState>((set) => ({
     set((s) => ({ commandPaletteOpen: !s.commandPaletteOpen })),
   setSettingsOpen: (open) => set({ settingsOpen: open }),
   setEditorMode: (mode) => set({ editorMode: mode }),
+  setEditorKind: (kind) => set({ editorKind: kind }),
   toggleEditorMode: () =>
     set((s) => ({ editorMode: s.editorMode === "view" ? "edit" : "view" })),
   requestEvernoteImport: () =>

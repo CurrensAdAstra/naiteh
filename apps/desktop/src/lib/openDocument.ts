@@ -1,5 +1,6 @@
 import { journalOpen } from "./api/journal";
 import { notesRead } from "./api/notes";
+import { todayLocal } from "../features/calendar/dateUtils";
 import { journalDateFromRelPath, journalRelPathFor } from "./journalPath";
 import { isAppError, type NoteDocument } from "./types";
 import { useAuthStore } from "../state/authStore";
@@ -49,7 +50,8 @@ export async function readTarget(target: OpenTarget): Promise<NoteDocument> {
  *    so out-of-order IPC replies can't open a stale selection.
  *
  * Resolves `true` when the document was opened, `false` when a newer
- * request superseded it. Read failures reject.
+ * request superseded it or its relevance guard no longer holds. Read
+ * failures reject.
  *
  * The editor mode resets to `view` when a different document opens
  * (pass `{ edit: true }` for a just-created document).
@@ -59,10 +61,12 @@ export async function readTarget(target: OpenTarget): Promise<NoteDocument> {
  */
 export interface OpenOptions {
   /**
-   * Open straight into the source editor. Used for documents the user
-   * just created; everything else opens in the rendered view.
+   * Open straight into the selected Markdown or block editor. Used for
+   * documents the user just created; other documents open rendered.
    */
   edit?: boolean;
+  /** Ignore an obsolete background open without disturbing other requests. */
+  isRelevant?: () => boolean;
 }
 
 /**
@@ -86,11 +90,14 @@ export async function openDocument(
   target: OpenTarget,
   opts: OpenOptions = {},
 ): Promise<boolean> {
+  // A delayed capture can finish after the user has moved on. Check before
+  // taking a ticket or flushing so it cannot cancel their newer selection.
+  if (opts.isRelevant?.() === false) return false;
   const ticket = beginOpen();
   await flushLeaving();
-  if (!isLatestOpen(ticket)) return false;
+  if (!isLatestOpen(ticket) || opts.isRelevant?.() === false) return false;
   const { content, version } = await readTarget(target);
-  if (!isLatestOpen(ticket)) return false;
+  if (!isLatestOpen(ticket) || opts.isRelevant?.() === false) return false;
   const editor = useEditorStore.getState();
   const previousKey = editor.open?.key ?? null;
   const logAction = useAuthStore.getState().logAction;
@@ -109,6 +116,11 @@ export async function openDocument(
   // A different document starts in the rendered view; re-opening the
   // same one keeps whatever mode the user was in.
   const ui = useUIStore.getState();
+  // Opening a capture, chat, or linked document leaves the dashboard;
+  // Home's editor is reserved for today's journal scratchpad.
+  if (ui.viewMode === "home" && (target.kind === "note" || target.date !== todayLocal())) {
+    ui.setViewMode(target.kind === "note" ? "notes" : "calendar");
+  }
   if (opts.edit === true) ui.setEditorMode("edit");
   else if (useEditorStore.getState().open?.key !== previousKey) {
     ui.setEditorMode("view");

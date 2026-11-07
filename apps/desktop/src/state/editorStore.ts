@@ -47,6 +47,13 @@ export interface SaveError {
   retrying: boolean;
 }
 
+/** Cursor-aware operations supplied by the block editor; Markdown stays canonical. */
+export interface BlockEditorBridge {
+  key: string;
+  insertMarkdown: (markdown: string) => boolean;
+  focusEnd: () => void;
+}
+
 interface EditorState {
   open: OpenFile | null;
   /**
@@ -67,6 +74,8 @@ interface EditorState {
    * Not serialised by zustand.
    */
   view: EditorView | null;
+  blockEditor: BlockEditorBridge | null;
+  setBlockEditor: (editor: BlockEditorBridge | null) => void;
   openNote: (relPath: string, content: string, version: string) => void;
   openJournal: (
     date: string,
@@ -116,6 +125,8 @@ export const useEditorStore = create<EditorState>((set) => ({
   saveError: null,
   externalChange: null,
   view: null,
+  blockEditor: null,
+  setBlockEditor: (blockEditor) => set({ blockEditor }),
   openNote: (relPath, content, version) =>
     set((s) => ({
       open: {
@@ -143,7 +154,7 @@ export const useEditorStore = create<EditorState>((set) => ({
   closeNote: () => set({ open: null, externalChange: null }),
   resetEditor: () => {
     cancelPendingOpens();
-    set({ open: null, view: null, saveError: null, externalChange: null });
+    set({ open: null, view: null, blockEditor: null, saveError: null, externalChange: null });
   },
   setContent: (content) =>
     set((state) =>
@@ -261,12 +272,14 @@ export function currentOpenKey(): string | null {
 }
 
 /**
- * The open document's current text — from the live view when mounted
- * (authoritative), otherwise from the store. Null when nothing is open.
+ * The open document's current Markdown — from the source view in Markdown
+ * mode, or the lossless store buffer in block mode. Null when nothing is open.
  */
 export function readCurrentDoc(): string | null {
   const { open, view } = useEditorStore.getState();
   if (open === null) return null;
+  // Rich edits retain original Markdown bytes (CodeMirror normalizes CRLF).
+  if (useUIStore.getState().editorKind === "blocks") return open.content;
   if (hasLiveView(view)) return view.state.doc.toString();
   return open.content;
 }
@@ -288,8 +301,8 @@ function syncStoreFromView(key: string, view: EditorView): void {
 
 /**
  * Replace the entire editor document, preserving the cursor at its
- * current offset clamped to the new length. Afterwards the store's
- * `open.content` always equals the view's document.
+ * current offset clamped to the new length. Source mode mirrors the view;
+ * block mode retains exact Markdown bytes alongside its normalized source view.
  */
 export function replaceWholeDocument(insert: string): boolean {
   const state = useEditorStore.getState();
@@ -297,13 +310,15 @@ export function replaceWholeDocument(insert: string): boolean {
   if (open === null) return false;
   const view = state.view;
   if (hasLiveView(view)) {
-    const cursor = Math.min(view.state.selection.main.head, insert.length);
+    const text = view.state.toText(insert);
+    const cursor = Math.min(view.state.selection.main.head, text.length);
     view.dispatch({
-      changes: { from: 0, to: view.state.doc.length, insert },
+      changes: { from: 0, to: view.state.doc.length, insert: text },
       selection: { anchor: cursor, head: cursor },
     });
-    if (typeof view.focus === "function") view.focus();
-    syncStoreFromView(open.key, view);
+    if (useUIStore.getState().editorKind !== "blocks" && typeof view.focus === "function") view.focus();
+    if (useUIStore.getState().editorKind === "blocks") useEditorStore.getState().setContent(insert);
+    else syncStoreFromView(open.key, view);
     return true;
   }
   useEditorStore.setState((s) =>
@@ -326,6 +341,10 @@ export function replaceWholeDocument(insert: string): boolean {
 export function replaceRange(from: number, to: number, insert: string): boolean {
   const { view, open } = useEditorStore.getState();
   if (open === null) return false;
+  if (useUIStore.getState().editorKind === "blocks") {
+    if (from < 0 || from > to || to > open.content.length) return false;
+    return replaceWholeDocument(open.content.slice(0, from) + insert + open.content.slice(to));
+  }
   if (!hasLiveView(view)) {
     if (from < 0 || from > to || to > open.content.length) return false;
     const next = `${open.content.slice(0, from)}${insert}${open.content.slice(to)}`;
@@ -337,7 +356,7 @@ export function replaceRange(from: number, to: number, insert: string): boolean 
     changes: { from, to, insert },
     selection: { anchor: from, head: from + insert.length },
   });
-  if (typeof view.focus === "function") view.focus();
+  if (useUIStore.getState().editorKind !== "blocks" && typeof view.focus === "function") view.focus();
   syncStoreFromView(open.key, view);
   return true;
 }
@@ -345,6 +364,10 @@ export function replaceRange(from: number, to: number, insert: string): boolean 
 export function insertAtCursor(insert: string): boolean {
   const open = useEditorStore.getState().open;
   if (open === null) return false;
+  if (useUIStore.getState().editorKind === "blocks") {
+    const bridge = useEditorStore.getState().blockEditor;
+    return bridge?.key === open.key ? bridge.insertMarkdown(insert) : false;
+  }
   const view = useEditorStore.getState().view;
   if (!hasLiveView(view)) {
     return replaceRange(open.content.length, open.content.length, insert);
@@ -363,9 +386,10 @@ export function appendToDocument(key: string, text: string): boolean {
   const { open, view } = useEditorStore.getState();
   if (open === null || open.key !== key) return false;
   if (text === "") return true;
+  if (useUIStore.getState().editorKind === "blocks") return replaceWholeDocument(open.content + text);
   if (hasLiveView(view)) {
     const end = view.state.doc.length;
-    const editing = useUIStore.getState().editorMode === "edit";
+    const editing = useUIStore.getState().editorMode === "edit" && useUIStore.getState().editorKind !== "blocks";
     view.dispatch({ changes: { from: end, insert: text } });
     // Follow the reply as it streams (no EditorView import here: the
     // editor bundle is lazy-loaded).
@@ -392,6 +416,9 @@ export function appendToDocument(key: string, text: string): boolean {
 export function removeDocumentSuffix(key: string, suffix: string): boolean {
   const { open, view } = useEditorStore.getState();
   if (open === null || open.key !== key || suffix === "") return false;
+  if (useUIStore.getState().editorKind === "blocks") {
+    return open.content.endsWith(suffix) && replaceWholeDocument(open.content.slice(0, -suffix.length));
+  }
   const doc = hasLiveView(view) ? view.state.doc.toString() : open.content;
   if (!doc.endsWith(suffix)) return false;
   const from = doc.length - suffix.length;
@@ -411,8 +438,14 @@ export function removeDocumentSuffix(key: string, suffix: string): boolean {
 /** Edit mode only: put the cursor at the end of document `key` and focus. */
 export function placeCursorAtEnd(key: string): void {
   const { open, view } = useEditorStore.getState();
-  if (open === null || open.key !== key || !hasLiveView(view)) return;
+  if (open === null || open.key !== key) return;
   if (useUIStore.getState().editorMode !== "edit") return;
+  if (useUIStore.getState().editorKind === "blocks") {
+    const bridge = useEditorStore.getState().blockEditor;
+    if (bridge?.key === key) bridge.focusEnd();
+    return;
+  }
+  if (!hasLiveView(view)) return;
   const end = view.state.doc.length;
   view.dispatch({ selection: { anchor: end, head: end }, scrollIntoView: true });
   if (typeof view.focus === "function") view.focus();

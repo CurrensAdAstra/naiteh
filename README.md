@@ -76,6 +76,37 @@ then choose an LLM **Model**. The minus button removes a provider and its saved
 credentials. API keys and local APIs are supported; **Web sign-in** is marked
 **Coming soon**. Additional options are under **Advanced chat settings**.
 
+### Editing, equations and diagrams
+
+The document toolbar offers **Edit + preview** (Markdown source beside its live
+preview), **Blocks** (a full-width Tiptap editor), and **View only**. Ctrl/Cmd+Shift+E
+toggles viewing and the last selected editor.
+
+In Blocks, use the formatting toolbar or type `/` in an empty paragraph to insert
+a heading, list, checklist, quote, code block, table, equation or diagram. Move
+whole blocks with **Move block up/down**. Equation and diagram blocks have **Edit
+source** controls. All edits use the existing Markdown autosave and conflict flow.
+
+KaTeX renders `$...$` inline math and `$$...$$` display math. Mermaid renders
+fenced `mermaid` blocks; both work offline, with fonts and scripts bundled:
+
+````markdown
+Inline math: $x^2 + y^2$.
+
+$$
+E = mc^2
+$$
+
+```mermaid
+flowchart LR
+  Idea --> Note --> Review
+```
+````
+
+Files remain ordinary `.md` documents. Block editing preserves front matter and
+untouched blocks. HTML, wiki-link syntax, images, footnotes/reference definitions
+and other opaque content remain editable Markdown blocks with a rendered preview.
+
 ### Security and App Lock
 
 Fresh installs open without an app login. **Settings → Security** can enable

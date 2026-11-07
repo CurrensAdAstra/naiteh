@@ -7,7 +7,8 @@ import { TagsListPanel } from "../features/tags/TagsListPanel";
 import type { ViewMode } from "../state/uiStore";
 
 export interface PanelRouterProps {
-  mode: ViewMode;
+  // Home is a full-page dashboard composed by AppShell, not a list panel.
+  mode: Exclude<ViewMode, "home">;
 }
 
 export function PanelRouter({ mode }: PanelRouterProps) {

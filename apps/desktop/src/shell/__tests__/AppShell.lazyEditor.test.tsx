@@ -2,6 +2,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { useVaultStore } from "../../state/vaultStore";
+import { useUIStore } from "../../state/uiStore";
 import { AppShell } from "../AppShell";
 
 // The editor chunk (CodeMirror + the Markdown renderer) is lazy-loaded;
@@ -42,6 +43,7 @@ vi.mock("../../lib/api/sync", () => ({
 
 describe("AppShell lazy editor", () => {
   it("shows a lightweight placeholder until the editor chunk resolves", async () => {
+    useUIStore.setState({ viewMode: "journal" });
     useVaultStore.setState({
       active: { root: "/tmp/vault", name: "vault", initialized: true },
     });

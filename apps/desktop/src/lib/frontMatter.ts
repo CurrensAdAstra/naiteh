@@ -396,5 +396,9 @@ export function setFrontMatterField(
 /** Replace the body after the front matter, keeping the block verbatim. */
 export function replaceBody(content: string, body: string): string {
   const { offset } = splitFrontMatterBody(content);
-  return content.slice(0, offset) + body;
+  const prefix = content.slice(0, offset);
+  // A closing fence at EOF needs a line ending before the first body edit.
+  const separator = offset > 0 && body !== "" && !prefix.endsWith("\n")
+    ? (content.startsWith("---\r\n") ? "\r\n" : "\n") : "";
+  return prefix + separator + body;
 }

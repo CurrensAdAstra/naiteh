@@ -2,7 +2,7 @@
 title: "IPC API (Tauri Commands)"
 tags: [naiteh-wiki, ipc, api, commands]
 created: 2026-06-28T00:00:00+09:00
-updated: 2026-10-17T12:00:00+09:00
+updated: 2026-10-25T16:00:00+09:00
 pinned: false
 ---
 
@@ -924,9 +924,9 @@ to store actions (not direct IPC):
 
 | Event | Action |
 |---|---|
-| `menu:view` (payload: ViewMode) | Switch panel (Cmd+1..6) |
+| `menu:view` (payload: ViewMode) | Open Home (Cmd+0) or switch panel (Cmd+1..6) |
 | `menu:command-palette` | Open the palette (Cmd+P) |
-| `menu:toggle-edit` | Switch the open note between view and edit mode (Cmd+Shift+E) |
+| `menu:toggle-edit` | Switch between the viewer and the selected editor: Markdown + live preview or full-width blocks (Cmd+Shift+E) |
 | `menu:ai-chat-send` | View → Chat: send the active chat note (`ai_chat_send`; Cmd+J) |
 | `menu:ai-new-chat` | View → New Chat: create a chat note in `ai.chatsFolder` (Cmd+Shift+J) |
 | `menu:ai-select-model` | View → Select Model…: pick the note's `model` (`ai_list_models`) |
@@ -936,8 +936,10 @@ to store actions (not direct IPC):
 | `menu:new-folder` | Notes panel new-folder prompt (Cmd+Shift+N) |
 | `menu:import-evernote` | Settings modal Evernote import flow |
 
-`ViewMode` is one of journal/notes/calendar/search/tags/sync. Settings
-is **not** a view — it is a full-screen modal opened by `menu:settings`,
+`ViewMode` is one of home/journal/notes/calendar/search/tags/sync. Home is the
+default landing page; its scratchpad uses `journal_open` / `journal_save` for
+today's local date, with the editor's ordinary autosave and conflict handling.
+Settings is **not** a view — it is a full-screen modal opened by `menu:settings`,
 the Activity Bar gear, the status-bar settings control, or the palette.
 
 ## Concurrency note

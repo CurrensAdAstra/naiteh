@@ -60,7 +60,7 @@ The canonical feature list and non-goals are mirrored in the wiki's
 
 ### Non-goals (for v1)
 
-- WYSIWYG editing (source-mode Markdown only)
+- Arbitrary rich-text/page layouts beyond Markdown-compatible blocks
 - Backlinks / wiki-links / graph view (deferred to v2.0)
 - Plugins / theming system
 - Real-time collaboration
@@ -81,7 +81,8 @@ The canonical feature list and non-goals are mirrored in the wiki's
 | Backend language  | **Rust**                                                  |
 | Frontend          | **React 18 + TypeScript + Vite**                          |
 | Styling           | **CSS Modules**                                           |
-| Editor            | **CodeMirror 6** (added in a later task)                  |
+| Editor            | **CodeMirror 6** (Markdown) + **Tiptap 3** (blocks)       |
+| Math / diagrams   | **KaTeX** + **Mermaid 11**, bundled for offline use      |
 | Git integration   | **`git2` crate** (libgit2 bindings)                       |
 | AI HTTP client    | **`reqwest` 0.13 (rustls: aws-lc-rs + OS cert store)** — used only by AI chat |
 | Package manager   | **pnpm** 10 (pinned via `packageManager`, Corepack)       |
@@ -134,7 +135,9 @@ naiteh/
         │   ├── main.tsx
         │   ├── App.tsx                ← access bootstrap / unlock / conversion / first-run / shell
         │   ├── shell/                 ← AppShell (lazy-loads EditorPanel),
-        │   │                             MarkdownViewer (view mode),
+        │   │                             MarkdownViewer (view / preview),
+        │   │                             BlockEditor + blockMarkdown (lazy Tiptap),
+        │   │                             MermaidDiagram (on-demand rendering),
         │   │                             ActivityBar, StatusBar, CommandPalette,
         │   │                             useMenuEvents, useWorkspaceLifecycle,
         │   │                             useDraftCloseGuard (mounted by App)
@@ -328,9 +331,18 @@ VS Code-like 3-column shell:
 - **Editor Panel**: fills remaining space. Lazy-loaded (`React.lazy`) so
   CodeMirror, its language data and the Markdown renderer stay out of the
   startup bundle. It has two modes (`uiStore.editorMode`): **view** (the
-  default) renders the note with `shell/MarkdownViewer`; **edit** shows the
-  CodeMirror source. The CodeMirror view stays mounted (hidden, read-only)
-  in view mode, so pin / tag / task-checkbox changes and AI replacements
+  default) renders the note with `shell/MarkdownViewer` alone; **edit** uses
+  `uiStore.editorKind`: **markdown** shows CodeMirror beside a live preview,
+  and **blocks** shows a full-width Tiptap editor. The toolbar exposes
+  **Edit + preview**, **Blocks** and **View only**; Cmd/Ctrl+Shift+E toggles
+  viewing and the selected editor. The default editor kind is Markdown and
+  the selection is held in memory. Each split pane scrolls independently,
+  and the split's `minmax(0, 1fr)` columns allow both panes to shrink without
+  overflowing the shell. Both the viewer and CodeMirror stay mounted across
+  layout changes; cursor, selection, undo history and viewer scroll position
+  are retained. Tiptap is lazy-loaded on first use and also retained across
+  layout changes. CodeMirror is hidden and read-only in view and block modes,
+  so pin / tag / task-checkbox changes and AI replacements
   still flow through the one document and autosave. Opening a different
   document returns to view; new notes and quick notes open in edit
   (`openDocument(target, { edit: true })`).
@@ -356,6 +368,35 @@ flush/preservation with access still ready permits window destruction. This is
 why the default capability grants `core:window:allow-destroy`.
 The precise ordering guarantees are facts and live in the wiki
 ([concurrency-safety.md](vault/wiki/concurrency-safety.md)).
+
+#### Block editing, math and diagrams
+
+`shell/BlockEditor.tsx` supplies Tiptap paragraph/heading/list/checklist/quote/
+code/table editing, a slash/insert menu, formatting and undo/redo controls, and
+whole-block moves. Its equation and diagram nodes expose source editors and
+reuse `MarkdownViewer`. `shell/blockMarkdown.ts` keeps untouched top-level
+Markdown blocks verbatim and serializes changed rich blocks through Tiptap's
+Markdown manager. HTML, images, wiki-link syntax and math/diagram source are
+opaque Markdown nodes; footnotes/reference definitions keep their document-wide
+context in an opaque node. Table cells accept one paragraph, matching Markdown.
+Opening or switching layouts never serializes the document back to disk.
+
+The Markdown store remains the persistence boundary: Tiptap JSON is transient.
+Rich updates preserve the original front-matter prefix, update the hidden source
+view and store, and enter the existing autosave/conflict flow. `editorStore` routes
+cursor-aware insertion and end-focus through a document-keyed block-editor bridge;
+other replacements and AI appends keep using the shared Markdown helpers. Block
+mode reads the exact store buffer because CodeMirror normalizes CRLF line endings.
+External source replacements are applied after the React commit, without emitting
+a second edit, and stale/unmounted work is ignored.
+
+`MarkdownViewer` uses `remark-math` and `rehype-katex`, running KaTeX after HTML
+sanitization with only the math classes added to the sanitize schema. KaTeX CSS
+and fonts are bundled locally. Mermaid fences use `MermaidDiagram` with debounced,
+on-demand imports and serialized rendering (`lib/renderMermaid.ts`). Strict mode,
+HTML labels disabled, and SVG sanitization preserve the viewer boundary. Diagram
+image shapes are rejected before rendering to prevent resource loads. Errors stay
+inside the diagram with its source available. Mermaid 11 retains Node 20 support.
 
 #### External file changes
 
@@ -474,6 +515,7 @@ follows the OS setting is still not part of v1.
 
 ```ts
 type ViewMode =
+  | "home"       // default: storage overview, capture list, daily scratchpad
   | "journal"    // quick capture + recent activity summary
   | "notes"      // folder tree of notes/ (folders = "projects")
   | "calendar"   // Agenda-style timeline of notes by date
@@ -486,10 +528,11 @@ Settings is intentionally **not** a `ViewMode` — it opens as a
 full-screen modal (§4.3 shortcuts table), so it does not occupy a list
 panel or an Activity Bar slot in the same way.
 
-Activity Bar shows the six view icons plus a settings gear pinned below:
+Activity Bar shows Home followed by the six panel icons and a settings gear:
 
 ```
 ┌──┐
+│⌂ │ home
 │📓│ journal
 │📁│ notes
 │📅│ calendar
@@ -505,9 +548,15 @@ Activity Bar shows the six view icons plus a settings gear pinned below:
 Behavior:
 
 - Clicking an Activity Bar icon updates `ViewMode`.
-- Only the **List Panel** changes contents on mode switch.
+- Panel modes change the **List Panel**; Home uses a full-width storage
+  overview above a capture list and the editor's daily scratchpad. Narrow
+  windows stack these sections in a scrolling workspace.
 - The **Editor Panel** preserves the currently open note across mode
-  switches whenever possible.
+  switches whenever possible. Entering Home opens today's local-date journal
+  in edit mode, using the normal autosave and external-change workflow; a
+  scratchpad already open is retained without re-reading unsaved text. Home
+  takes precedence over last-opened restoration at startup. Opening another
+  document from Home navigates to Notes or Calendar.
 
 #### Application menu & keyboard shortcuts
 
@@ -523,13 +572,14 @@ payloads are listed in the wiki's
 | File          | New Note            | Cmd/Ctrl+N        | Notes panel new-note prompt |
 | File          | New Folder          | Cmd/Ctrl+Shift+N  | Notes panel new-folder prompt |
 | File          | Import from Evernote… | —               | Settings modal import flow |
+| View          | Home                | Cmd/Ctrl+0        | Open the home dashboard |
 | View          | Journal … Sync      | Cmd/Ctrl+1 … 6    | Switch `ViewMode` |
 | View          | Command Palette…    | Cmd/Ctrl+P        | Open the palette |
 | View          | Chat                | Cmd/Ctrl+J        | Send the open note to the model; stream the reply into it |
 | View          | New Chat            | Cmd/Ctrl+Shift+J  | Create a chat note in the chats folder |
 | View          | Select Model…       | —                 | Set the note's `model:` (or the default) |
 | View          | Stop Streaming      | —                 | Abort the running chat request |
-| View          | Toggle Edit Mode    | Cmd/Ctrl+Shift+E  | Switch the note between rendered view and source editor |
+| View          | Toggle Edit Mode    | Cmd/Ctrl+Shift+E  | Switch between viewer only and the selected editor |
 
 Settings is **not** a `ViewMode`; it is a full-screen modal
 (`features/settings/SettingsModal`) overlaying the shell, opened from
@@ -564,7 +614,8 @@ shortcut.
 #### Calendar mode layout
 
 Calendar mode reads left to right **month | day timeline | note**; every
-other mode keeps the usual list panel | editor layout. The list panel
+other panel mode keeps the usual list panel | editor layout. Home uses the
+dashboard layout described above. The list panel
 holds a mini month grid (selected day = accent pill, today outlined, dots
 for days with events or notes, Today button), the **Agenda** tab (the note
 timeline) and **My calendars** (toggle, rename, colour, remove, add,
@@ -592,6 +643,7 @@ the calendar integration is read-only (GET), and notes never reach any
 
 | ViewMode  | List Panel content                                                  |
 |-----------|---------------------------------------------------------------------|
+| home      | Full-page storage overview, searchable capture list, daily scratchpad |
 | journal   | Two stacked sections: Quick Capture (top) + Recent Activity (bottom)|
 | notes     | Folder tree of `<vault>/notes/`. Top-level folders = "projects"     |
 | calendar  | Agenda-style timeline of dated items                                |
@@ -604,8 +656,23 @@ the calendar integration is read-only (GET), and notes never reach any
 ### 4.5 Journal mode (quick capture + activity summary)
 
 The journal mode is **not** the daily-journal-file editor. Daily journal
-entries are reached from the **calendar** mode. Journal mode is the user's
-"home base" for fast writing and seeing what they've been working on.
+entries are reached from the **calendar** mode; Home's scratchpad opens today's
+entry directly. Journal mode combines quick capture with recent activity.
+
+Home (`features/home/`) reads `notes_list` for `notes/` and `journal/` to show
+counts and the combined size of those Markdown documents, explicitly excluding
+attachments and sync history. Its capture list filters the notes snapshot to
+`notes/_inbox/`, sorts newest-first, and supports searching and progressive
+loading. Successful autosaves and vault-content invalidations refresh the
+inventory. The editor host stays mounted across all modes. Home's scratchpad
+uses a relevance guard checked before taking an open-request ticket or flushing
+saves, and again after flushing and reading; obsolete dashboard requests cannot
+cancel a newer user selection. Last-opened restoration also yields to Home if
+the user enters it while workspace metadata is loading. Interrupted scratchpad
+reads offer a retry instead of remaining in a loading state. A local-midnight
+timer and window-focus check advance the journal date, flushing the previous
+day's draft through the normal save/copy workflow before opening the new entry.
+No empty scratchpad file is written until edited.
 
 The List Panel for journal mode is split into two vertical sections with
 a draggable divider (default 50/50, position persisted):
@@ -695,7 +762,7 @@ Historical scope: the account/login milestones below are superseded by the
 - Local login screen with a single seeded `admin` account
 - Admin-only account management (create, enable / disable) and audit-log
   review; self-service password change for every user
-- 3-column shell with all six ViewModes (+ the Settings modal)
+- 3-column shell with six panel modes (+ the Settings modal)
 - Journal: quick capture + recent activity
 - Calendar: Agenda-style timeline (mtime-based) + month grid sub-view
 - Notes: list + read + write + create (folders = projects)
@@ -709,9 +776,14 @@ Historical scope: the account/login milestones below are superseded by the
 
 ### Shipped since v1.0
 
+- Default Home dashboard with live Markdown storage totals, a searchable
+  capture inbox, and an autosaving daily-journal scratchpad.
 - Markdown editor keymap + inline tag editor
-- Reading view: notes render as Markdown by default; the source editor
-  appears only in edit mode (replaced the earlier read-only toggle)
+- Reading view: notes render as Markdown by default; edit mode shows the
+  source editor and a live preview side by side, selected with the toolbar's
+  **Edit + preview** / **View only** buttons (replaced the earlier read-only toggle)
+- Tiptap block editing with Markdown preservation, a slash menu and editable
+  equation/diagram blocks; KaTeX math and on-demand Mermaid rendering offline.
 - Attachment handling: file picker, clipboard paste, drag-and-drop
   (50 MiB cap), stored under `attachments/`
 - Evernote `.enex` import (notebook → folder, ENML → Markdown) with

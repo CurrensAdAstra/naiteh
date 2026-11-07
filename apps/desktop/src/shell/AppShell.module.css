@@ -22,6 +22,58 @@
     "status   status status status";
 }
 
+/* Home uses the same editor host, with a full-width storage overview and
+   a wider capture card in place of the resizable navigation sidebar. */
+.homeShell {
+  grid-template-columns: var(--activity-width) minmax(280px, 0.9fr) 24px minmax(320px, 1.25fr) 32px;
+  grid-template-rows: auto minmax(0, 1fr) 22px;
+  grid-template-areas:
+    "activity overview overview overview overview"
+    "activity list . editor ."
+    "status status status status status";
+  background: var(--color-bg-listpanel);
+}
+
+.homeEditor {
+  margin-bottom: 32px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-bg-editor);
+}
+
+.workspace {
+  display: contents;
+}
+
+.scratchpadLoading {
+  padding: 20px;
+  color: var(--color-text-secondary);
+}
+
+.scratchpadLoading h2 {
+  margin: 0 0 16px;
+  color: var(--color-text-primary);
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.scratchpadLoading [role="alert"] {
+  color: var(--color-danger);
+  line-height: 1.6;
+}
+
+.scratchpadLoading button {
+  display: block;
+  margin-top: 12px;
+  color: var(--color-accent);
+  text-decoration: underline;
+}
+
+.scratchpadLoading button:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 3px;
+}
+
 .activity {
   grid-area: activity;
   min-width: 0;
@@ -96,4 +148,35 @@
   background: var(--color-bg-app);
   color: var(--color-danger);
   font-size: 13px;
+}
+
+@media (max-width: 1100px) {
+  .homeShell {
+    grid-template-columns: var(--activity-width) minmax(260px, 0.9fr) 20px minmax(300px, 1.25fr) 24px;
+  }
+  .homeEditor { margin-bottom: 24px; }
+}
+
+@media (max-width: 820px) {
+  .homeShell {
+    grid-template-columns: var(--activity-width) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) 22px;
+    grid-template-areas:
+      "activity home"
+      "status status";
+  }
+
+  .homeShell > .workspace {
+    grid-area: home;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+  .homeEditor {
+    flex: 0 0 440px;
+    margin: 20px;
+  }
 }

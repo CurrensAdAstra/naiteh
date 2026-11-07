@@ -28,7 +28,7 @@ vi.mock("../../features/settings/SettingsListPanel", () => ({
   SettingsListPanel: () => <div data-testid="list-panel-settings" />,
 }));
 
-const CASES: Array<{ mode: ViewMode; testId: string }> = [
+const CASES: Array<{ mode: Exclude<ViewMode, "home">; testId: string }> = [
   { mode: "journal", testId: "list-panel-journal" },
   { mode: "notes", testId: "list-panel-notes" },
   { mode: "calendar", testId: "list-panel-calendar" },

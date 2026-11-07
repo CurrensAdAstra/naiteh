@@ -17,9 +17,10 @@ const MENU_TOGGLE_EDIT: &str = "toggle_edit";
 const MENU_SETTINGS: &str = "settings";
 const VIEW_ID_PREFIX: &str = "view:";
 
-/// (id-suffix, label, accelerator) for the six view-switch entries.
-/// Order + shortcuts match the Activity Bar.
+/// (id-suffix, label, accelerator) for the view-switch entries.
+/// Home uses 0 so the existing panel shortcuts keep their numbers.
 const VIEW_ITEMS: &[(&str, &str, &str)] = &[
+    ("home", "Home", "CmdOrCtrl+0"),
     ("journal", "Journal", "CmdOrCtrl+1"),
     ("notes", "Notes", "CmdOrCtrl+2"),
     ("calendar", "Calendar", "CmdOrCtrl+3"),
@@ -99,7 +100,7 @@ fn build_menu<R: Runtime>(handle: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         ],
     )?;
 
-    // View menu: the six panels, then palette, AI and edit-mode toggles.
+    // View menu: Home and the six panels, then palette, AI and edit-mode toggles.
     let view_items: Vec<MenuItem<R>> = VIEW_ITEMS
         .iter()
         .map(|(id, label, accel)| {

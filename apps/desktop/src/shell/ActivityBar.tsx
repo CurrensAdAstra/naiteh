@@ -1,6 +1,7 @@
 import {
   Calendar,
   Folder,
+  House,
   Notebook,
   RefreshCw,
   Search,
@@ -20,6 +21,7 @@ interface ActivityIcon {
 
 // Order is normative — see architecture.md "ViewMode" (UI Architecture).
 const ICONS: readonly ActivityIcon[] = [
+  { mode: "home", label: "Home", Icon: House },
   { mode: "journal", label: "Journal", Icon: Notebook },
   { mode: "notes", label: "Notes", Icon: Folder },
   { mode: "calendar", label: "Calendar", Icon: Calendar },

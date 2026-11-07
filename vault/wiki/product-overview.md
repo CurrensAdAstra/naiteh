@@ -2,7 +2,7 @@
 title: "Product Overview"
 tags: [naiteh-wiki, product, stack]
 created: 2026-06-28T00:00:00+09:00
-updated: 2026-10-17T12:00:00+09:00
+updated: 2026-10-25T16:00:00+09:00
 pinned: false
 ---
 
@@ -10,8 +10,11 @@ pinned: false
 
 **naiteh** is a desktop note-taking app focused on:
 
-1. **Quick capture + activity overview** — a journal mode that combines fast
-   scratchpad writing with a summary of recent work.
+1. **Home, quick capture + activity overview** — the app opens on Home, with
+   live note/journal counts, their combined Markdown size (excluding attachments),
+   sync status, a searchable capture list from `notes/_inbox/`, and an autosaving
+   scratchpad backed by today's local-date journal entry. The separate Journal
+   mode combines the capture inbox with a summary of recent work.
 2. **Date-focused browsing** — a calendar mode inspired by Agenda (agenda.com),
    with a timeline of notes grouped by day. Its day timeline also shows the
    notes you wrote and your web clippings as markers at their time (front-matter
@@ -63,12 +66,37 @@ pinned: false
 8. **Appearance & web clipping** — built-in color palettes plus custom
    interface / editor fonts, and configurable conversion of HTML pasted from
    the web into Markdown (see [App Config](app-config.md#appearance)).
-9. **Reading view** — notes open rendered (GitHub-flavored Markdown: tables,
-   task lists, footnotes; raw HTML sanitized); the Markdown source appears only
-   in edit mode (toolbar **Edit** / Cmd+Shift+E). In the reading view, links to
+9. **Reading view + live preview** — notes open rendered (GitHub-flavored
+   Markdown: tables, task lists, footnotes; raw HTML sanitized). The toolbar
+   offers **Edit + preview** (Markdown source on the left, live rendered preview
+   on the right, independently scrollable), **Blocks** (full-width Tiptap editing)
+   and **View only** (the rendered note fills the panel). Cmd+Shift+E toggles the
+   viewer and the selected editor. Switching layouts keeps
+   the editor's draft, cursor, and undo history. In the viewer, links to
    other notes open them, web links open in the system browser, vault images
    are shown (remote images are not fetched), and task checkboxes can be
    ticked. New notes open straight in edit mode.
+10. **Block editing, equations and diagrams** — Tiptap supports paragraphs,
+    headings, lists, checklists, quotes, code and tables, with formatting,
+    undo/redo, block moves and a `/` insertion menu. KaTeX renders `$...$` and
+    `$$...$$`; Mermaid renders fenced `mermaid` diagrams. Equation and diagram
+    blocks expose their Markdown source. Fonts/scripts are bundled for offline
+    use. Files remain `.md`: front matter and untouched blocks are preserved;
+    HTML, images, wiki-link syntax and other opaque content use source-editable
+    Markdown blocks. Footnotes/reference definitions retain document-wide context
+    in an opaque block. Rich table cells contain one paragraph. The selected
+    editor kind is in memory, initially Markdown. Autosave, AI insertion, app
+    locking and external-change handling share the same Markdown document.
+
+## Home and Daily Scratchpad
+
+Home (Cmd/Ctrl+0) takes precedence over restoring the last-opened document.
+Its scratchpad is today's journal, opened in edit mode; returning Home keeps
+an already-open draft without re-reading it. Midnight and window-focus checks
+advance the local date, using the normal save/copy workflow for the previous
+day's edits. An empty journal file is not created until its content changes.
+Failed or interrupted scratchpad reads offer a retry. Opening a capture leaves
+Home for Notes; opening a different journal date leaves Home for Calendar.
 
 ## Security Boundary
 
@@ -93,8 +121,7 @@ details and pending runtime validation.
 
 ## Non-goals (v1)
 
-- WYSIWYG editing (editing is source-mode Markdown; the reading view is
-  rendered but read-only apart from task checkboxes)
+- Arbitrary rich-text/page layouts beyond Markdown-compatible blocks
 - Backlinks / wiki-links / graph view (deferred to v2.0)
 - Plugins / user-authored themes (only the built-in palettes ship)
 - Real-time collaboration
@@ -120,6 +147,8 @@ details and pending runtime validation.
 | Styling          | **CSS Modules**                                            |
 | Reading view     | **react-markdown** + `remark-gfm`, raw HTML via `rehype-raw` then `rehype-sanitize` (GitHub schema); external links via `tauri-plugin-opener` (http/https/mailto only) |
 | Editor           | **CodeMirror 6** — fenced code blocks get per-language syntax highlighting (100+ grammars via `@codemirror/language-data`, lazy-loaded; exact name/alias match with extension fallback, e.g. ```py) |
+| Block editor     | **Tiptap 3**, lazy-loaded; Markdown remains the stored format |
+| Math / diagrams  | **KaTeX** (`remark-math` / `rehype-katex`) and **Mermaid 11**, loaded locally; Mermaid SVG is sanitized and diagram image shapes are unsupported |
 | Git integration  | **`git2` crate** (libgit2 bindings)                        |
 | AI HTTP client   | **`reqwest` 0.13** with rustls (aws-lc-rs provider, OS certificate store via `rustls-platform-verifier`) — used only by AI chat (SSE / NDJSON streaming read incrementally, no extra crates) |
 | Package manager  | **pnpm**                                                   |
