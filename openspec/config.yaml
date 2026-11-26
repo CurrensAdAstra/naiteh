@@ -1,0 +1,75 @@
+schema: spec-driven
+
+# --- naiteh project configuration (added 2026-11-26, see docs/adr/0002) ---
+context: |
+  naiteh is a brownfield, local-first Markdown desktop app (Tauri v2 + Rust 1.90 + React 18/TS, pnpm).
+  Source of truth for FACTS (IPC signatures, schemas, vault layout, config keys) is vault/wiki/.
+  openspec/specs/ holds only requirements and scenarios (acceptance criteria); never copy wiki facts
+  into it - link the wiki page instead. Narrative and rationale live in architecture.md and docs/.
+  Cross-change decisions are ADRs in docs/adr/. Requirement baseline: docs/requirements/baseline-2026-11-26.md.
+  Every change keeps existing behaviour unless the proposal explicitly changes it, and must work on
+  Windows, macOS and Linux (Windows path rules: vault/wiki/vault-and-data.md).
+  Done means `pnpm check` passes (typecheck, lint, vitest, rustfmt, clippy -D warnings, cargo test).
+  Never weaken, skip or delete an existing test. Never store secrets in files (OS keychain only).
+  Name changes kebab-case; prefix defect fixes with their review ID when one exists (e.g. b-m2-backup-read-errors).
+  Follow the 12-step workflow in .agents/skills/naiteh-dev-workflow/SKILL.md.
+
+rules:
+  proposal:
+    - Start with a "Current behaviour" section grounded in code (path:line) and wiki pages, separating observed facts from assumptions
+    - State what is out of scope and which existing behaviour must stay unchanged
+    - List the review IDs (F/M/B/H/L from docs/code-review-*.md) or requirement IDs (docs/requirements) the change addresses
+  specs:
+    - Requirements use SHALL/MUST and every requirement has at least one Given/When/Then scenario
+    - Describe externally observable behaviour only; link vault/wiki pages for IPC/schema facts instead of restating them
+  design:
+    - Name every IPC command, event, DTO, config key or on-disk format the change adds or alters, and the vault/wiki page that must be updated
+    - Say whether an ADR is needed (the decision outlives this change or reverses an earlier one) and link it
+    - Address concurrency (vault lock, sync gate), cross-platform paths and data-loss risk where relevant
+  tasks:
+    - The first task group is failing tests (red) that encode the spec scenarios; implementation tasks come after and reference them
+    - Record role assignments (Developer, Test Engineer, Code Reviewer) and pick a Code Reviewer from a different model family than the Developer when one is available
+    - Add a Security Reviewer task when IPC commands, paths, credentials, network, hooks or Markdown rendering are touched; add a Performance Engineer task when index, search, autosave, watcher, sync or large-vault paths are touched
+    - End with tasks for `pnpm check`, vault/wiki updates, architecture.md updates (separate commit whose subject carries [architecture]) and ADR status
+
+operations:
+  apply:
+    guidance:
+      - Follow .agents/skills/naiteh-tdd/SKILL.md - watch each new test fail for the expected reason before implementing
+      - Run the narrowest test first, then `pnpm check` before marking the change complete
+      - Do not edit files unrelated to the change and preserve other uncommitted work in the tree
+  archive:
+    guidance:
+      - Before archiving, confirm the change's reviews/ folder has no open blocking finding (see .agents/skills/naiteh-cross-review/SKILL.md)
+      - Confirm vault/wiki/ reflects every fact the change altered; syncing specs carries requirements only
+
+# Project context (optional)
+# Add only constraints that should guide OpenSpec artifacts and workflows.
+# Include constraints an agent cannot infer by reading the code.
+# Keep general project documentation and discoverable codebase facts out.
+# Example:
+#   context: |
+#     Designs and tasks must cover Windows, macOS, and Linux
+#     Write all artifacts in Spanish
+
+# Per-artifact rules (optional)
+# Add custom rules for specific artifacts.
+# Example:
+#   rules:
+#     proposal:
+#       - Keep proposals under 500 words
+#       - Always state what is out of scope
+#     tasks:
+#       - Break tasks into chunks of max 2 hours
+
+# Per-operation guidance (optional)
+# Add advisory guidance for how apply and archive work should be conducted.
+# This is separate from artifact rules above.
+# Example:
+#   operations:
+#     apply:
+#       guidance:
+#         - Keep test summaries concise
+#     archive:
+#       guidance:
+#         - Summarize the archive outcome before finishing

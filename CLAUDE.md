@@ -32,9 +32,16 @@ vault/                     self-contained documentation vault
   note/                    (free-form notes)
   wiki/                    the LLM wiki — 8 pages, start at index.md
 architecture.md            full implementation reference
+docs/architecture/         index of architecture docs + dated assessments
+docs/requirements/         recovered requirement baseline (FR/NFR/BR/AC)
+docs/adr/                  Architecture Decision Records
+docs/testing/              test strategy, commands, known coverage gaps
 docs/design/               design proposals (not implemented)
 docs/sessions/             dated work-session summaries
-scripts/                   dev.ps1 (Windows dev launcher), ensure-dist.mjs
+openspec/                  OpenSpec changes (changes/) and requirement specs (specs/)
+.agents/skills/            shared agent skills (Claude Code, Codex, Gemini)
+.claude/                   Claude Code: skills (links to .agents/skills), agents/ (roles)
+scripts/                   dev.ps1, ensure-dist.mjs, check-ipc-wiki.mjs (CI guard)
 .github/workflows/ci.yml   CI: guards, frontend, Rust on Linux/macOS/Windows
 Makefile, package.json     build targets (make) and their root pnpm twins
 ```
@@ -55,3 +62,48 @@ CI (`.github/workflows/ci.yml`, "Guards") fails a pull request if any commit
 touching `architecture.md` lacks `[architecture]` in its subject line, e.g.
 `[architecture] Docs: reconcile layout`. Keep `architecture.md` edits in such
 commits.
+
+The same CI job also rejects: hex color literals outside `tokens.css`,
+`font-family` that doesn't use a `var(--font-*)` token, any `fs::write` outside
+`src-tauri/src/services/` (writes go through `services/fs.rs`), npm/yarn
+lockfiles, and a Tauri command registered in `lib.rs` but missing from
+`vault/wiki/ipc-api.md` (`scripts/check-ipc-wiki.mjs`).
+
+## Development workflow
+
+Every feature change or defect fix follows the 12-step workflow in
+[.agents/skills/naiteh-dev-workflow/SKILL.md](.agents/skills/naiteh-dev-workflow/SKILL.md):
+analyse current implementation → define requirements → OpenSpec change →
+architecture/interface design → task breakdown → failing tests → implement →
+run tests → cross-model code review → fix findings → final verification →
+update docs. Short version:
+
+- Plan in `openspec/changes/<name>/` (proposal, specs, design, tasks). Project
+  rules for those artifacts are in `openspec/config.yaml`.
+- Facts still go to `vault/wiki/`; `openspec/specs/` holds requirements and
+  scenarios only ([ADR 0002](docs/adr/0002-wiki-facts-openspec-changes.md)).
+- Tests first ([.agents/skills/naiteh-tdd/SKILL.md](.agents/skills/naiteh-tdd/SKILL.md),
+  [docs/testing/README.md](docs/testing/README.md)). Never delete, skip or
+  weaken an existing test.
+- Review by a different model family than the implementer
+  ([.agents/skills/naiteh-cross-review/SKILL.md](.agents/skills/naiteh-cross-review/SKILL.md)).
+- Done = `pnpm check` green + docs updated. Decisions that outlive one change
+  get an ADR in `docs/adr/`.
+- Secrets (API keys, tokens, passwords) never go into any file; the app keeps
+  them in the OS keychain.
+
+## Agent roles
+
+Roles are assigned per task, not per model
+([ADR 0003](docs/adr/0003-cross-model-review.md)). Claude Code role definitions
+are in `.claude/agents/`; other agents read the role descriptions there too.
+
+| Role | Steps | Assignment rule |
+|---|---|---|
+| Lead Architect | 1, 3–5, ADRs, final sign-off | the session the user drives |
+| Requirements Analyst | 1–2 | read-only explorer (`.claude/agents/requirements-analyst.md`) |
+| Test Engineer | 6, 8 | separate context from the Developer when possible |
+| Software Developer | 7, 10 | one per change |
+| Code Reviewer | 9 | different model family than that change's Developer |
+| Security Reviewer | 9 | required when IPC, paths, credentials, network, hooks or rendering change |
+| Performance Engineer | 9 | required when index, search, autosave, watcher, sync or large-vault paths change |
