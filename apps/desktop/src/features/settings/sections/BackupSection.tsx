@@ -41,7 +41,12 @@ function targetLocation(t: BackupTarget): string {
 
 function resultSummary(r: BackupRunResult): string {
   if (r.error !== null) return `Failed: ${r.error}`;
-  return `${r.uploaded} uploaded, ${r.trashed} moved to trash, ${r.unchanged} unchanged`;
+  return `${r.uploaded} uploaded, ${r.trashed} moved to trash, ${r.unchanged} unchanged${skippedNote(r.skipped)}`;
+}
+
+/** ", N skipped (unreadable)" when a run could not read some files. */
+function skippedNote(skipped: number): string {
+  return skipped > 0 ? `, ${skipped} skipped (unreadable)` : "";
 }
 
 type Dialog =
@@ -345,8 +350,9 @@ export function BackupSection() {
       uploaded: acc.uploaded + r.uploaded,
       trashed: acc.trashed + r.trashed,
       unchanged: acc.unchanged + r.unchanged,
+      skipped: acc.skipped + r.skipped,
     }),
-    { uploaded: 0, trashed: 0, unchanged: 0 },
+    { uploaded: 0, trashed: 0, unchanged: 0, skipped: 0 },
   );
   const anyEnabled = targets.some((t) => t.enabled);
 
@@ -451,7 +457,8 @@ export function BackupSection() {
         {totals !== undefined && !running && (
           <p className={b.meta} role="status" data-testid="backup-summary">
             Last run: {totals.uploaded} uploaded, {totals.trashed} moved to
-            trash, {totals.unchanged} unchanged.
+            trash, {totals.unchanged} unchanged
+            {skippedNote(totals.skipped)}.
           </p>
         )}
         {lastRunError !== null && !running && (

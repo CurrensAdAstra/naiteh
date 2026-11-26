@@ -48,6 +48,8 @@ export interface BackupRunResult {
   trashed: number;
   unchanged: number;
   bytes: number;
+  /** Vault files that could not be read; their backups were kept. */
+  skipped: number;
   durationMs: number;
   error: string | null;
 }

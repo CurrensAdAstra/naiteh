@@ -747,35 +747,88 @@ fn mtime_of(meta: &std::fs::Metadata) -> Option<i64> {
         .map(|d| d.as_secs() as i64)
 }
 
+type WalkedFile = (String, PathBuf, std::fs::Metadata);
+
+/// What a walk could not see. `protected` holds rel paths (files or
+/// folders) that exist but could not be read; `skipped` counts what was
+/// not walked (unreadable entries plus non-UTF-8 names).
+#[derive(Debug, Default)]
+struct WalkGaps {
+    protected: BTreeSet<String>,
+    skipped: usize,
+}
+
+fn is_not_found(e: &std::io::Error) -> bool {
+    e.kind() == std::io::ErrorKind::NotFound
+}
+
 /// Walk `root` (no symlinks followed), yielding `/`-joined rel paths of
 /// regular files for which `keep(rel)` holds; directories for which
 /// `keep` fails are not descended.
-fn walk_files(
+fn walk_files(root: &Path, keep: &dyn Fn(&str) -> bool) -> Result<Vec<WalkedFile>, AppError> {
+    walk_files_detailed(root, keep).map(|(files, _)| files)
+}
+
+/// [`walk_files`] that also reports what it could not read, so a caller
+/// can tell "gone" (`NotFound`, not reported) from "there but unreadable"
+/// (reported in [`WalkGaps`]). An unreadable root is still an error.
+fn walk_files_detailed(
     root: &Path,
     keep: &dyn Fn(&str) -> bool,
-) -> Result<Vec<(String, PathBuf, std::fs::Metadata)>, AppError> {
+) -> Result<(Vec<WalkedFile>, WalkGaps), AppError> {
     let mut out = Vec::new();
+    let mut gaps = WalkGaps::default();
     let mut stack: Vec<(PathBuf, String)> = vec![(root.to_path_buf(), String::new())];
     while let Some((dir, prefix)) = stack.pop() {
         let entries = match std::fs::read_dir(&dir) {
             Ok(e) => e,
             Err(e) if prefix.is_empty() => return Err(AppError::Io(e.to_string())),
-            Err(_) => continue,
+            Err(e) if is_not_found(&e) => continue,
+            Err(_) => {
+                gaps.protected.insert(prefix);
+                gaps.skipped += 1;
+                continue;
+            }
         };
-        for entry in entries.flatten() {
-            let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+        for entry in entries {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(_) => {
+                    // Nameless failure: protect the whole folder ("" = the
+                    // vault root, i.e. trash nothing this run).
+                    gaps.protected.insert(prefix.clone());
+                    gaps.skipped += 1;
+                    continue;
+                }
+            };
+            let join = |name: &str| {
+                if prefix.is_empty() {
+                    name.to_string()
+                } else {
+                    format!("{prefix}/{name}")
+                }
+            };
+            let file_name = entry.file_name();
+            let Some(name) = file_name.to_str() else {
+                // Can't be a manifest key, so nothing to protect; count it
+                // only if it would have been backed up (junk names wouldn't).
+                if keep(&join(&file_name.to_string_lossy())) {
+                    gaps.skipped += 1;
+                }
                 continue;
             };
-            let rel = if prefix.is_empty() {
-                name
-            } else {
-                format!("{prefix}/{name}")
-            };
+            let rel = join(name);
             if !keep(&rel) {
                 continue;
             }
-            let Ok(meta) = std::fs::symlink_metadata(entry.path()) else {
-                continue;
+            let meta = match std::fs::symlink_metadata(entry.path()) {
+                Ok(meta) => meta,
+                Err(e) if is_not_found(&e) => continue,
+                Err(_) => {
+                    gaps.protected.insert(rel);
+                    gaps.skipped += 1;
+                    continue;
+                }
             };
             if meta.is_dir() {
                 stack.push((entry.path(), rel));
@@ -784,17 +837,44 @@ fn walk_files(
             }
         }
     }
-    Ok(out)
+    Ok((out, gaps))
+}
+
+/// A local scan plus the paths a backup run must not trash.
+#[derive(Debug, Default)]
+pub struct LocalScan {
+    pub files: Listing,
+    /// Rel paths (files or folders) that exist but could not be read.
+    pub protected: BTreeSet<String>,
+    /// Files and folders that could not be read, plus non-UTF-8 names.
+    pub skipped: usize,
 }
 
 /// Hash every backed-up file in the vault.
 pub fn scan_local(vault_root: &Path) -> Result<Listing, AppError> {
-    let mut out = Listing::new();
-    for (rel, abs, meta) in walk_files(vault_root, &|r| !is_excluded(r))? {
-        let Ok(bytes) = std::fs::read(&abs) else {
-            continue; // vanished / unreadable — next run
+    scan_local_detailed(vault_root).map(|s| s.files)
+}
+
+/// [`scan_local`] that also records unreadable paths. A file that vanished
+/// (`NotFound`) is simply absent — a real deletion.
+pub fn scan_local_detailed(vault_root: &Path) -> Result<LocalScan, AppError> {
+    let (walked, gaps) = walk_files_detailed(vault_root, &|r| !is_excluded(r))?;
+    let mut scan = LocalScan {
+        protected: gaps.protected,
+        skipped: gaps.skipped,
+        ..Default::default()
+    };
+    for (rel, abs, meta) in walked {
+        let bytes = match std::fs::read(&abs) {
+            Ok(bytes) => bytes,
+            Err(e) if is_not_found(&e) => continue,
+            Err(_) => {
+                scan.protected.insert(rel);
+                scan.skipped += 1;
+                continue;
+            }
         };
-        out.insert(
+        scan.files.insert(
             rel,
             FileEntry {
                 size: bytes.len() as u64,
@@ -803,7 +883,7 @@ pub fn scan_local(vault_root: &Path) -> Result<Listing, AppError> {
             },
         );
     }
-    Ok(out)
+    Ok(scan)
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -813,8 +893,35 @@ pub struct Plan {
     pub unchanged: usize,
 }
 
-/// Diff the local listing against the target manifest.
+/// Diff the local listing against the target manifest, with nothing
+/// protected. Runs use [`plan_protected`]; this is the reference the tests
+/// compare it against.
+#[cfg(test)]
 pub fn plan(local: &Listing, remote: &BTreeMap<String, ManifestEntry>) -> Plan {
+    plan_protected(local, remote, &BTreeSet::new())
+}
+
+/// `rel` is in `protected` or under a protected folder (`""` = the vault
+/// root, protecting everything). Looks up `rel` and each ancestor, so the
+/// cost is O(depth · log |protected|) per key, not O(|protected|).
+fn is_protected(rel: &str, protected: &BTreeSet<String>) -> bool {
+    if protected.is_empty() {
+        return false;
+    }
+    if protected.contains("") || protected.contains(rel) {
+        return true;
+    }
+    rel.match_indices('/')
+        .any(|(i, _)| protected.contains(&rel[..i]))
+}
+
+/// [`plan`] that never trashes a protected path (one that exists locally
+/// but could not be read), so a read error can't shrink the backup.
+pub fn plan_protected(
+    local: &Listing,
+    remote: &BTreeMap<String, ManifestEntry>,
+    protected: &BTreeSet<String>,
+) -> Plan {
     let mut p = Plan::default();
     for (rel, l) in local {
         match remote.get(rel) {
@@ -824,7 +931,7 @@ pub fn plan(local: &Listing, remote: &BTreeMap<String, ManifestEntry>) -> Plan {
     }
     p.trash = remote
         .keys()
-        .filter(|k| !local.contains_key(*k))
+        .filter(|k| !local.contains_key(*k) && !is_protected(k, protected))
         .cloned()
         .collect();
     p
@@ -962,6 +1069,9 @@ pub struct RunOutcome {
     pub trashed: usize,
     pub unchanged: usize,
     pub bytes: u64,
+    /// Vault files not backed up because they could not be read; their
+    /// existing backup copies are kept.
+    pub skipped: usize,
 }
 
 /// Mirror the vault onto `remote`: upload new/changed files, move files
@@ -983,11 +1093,12 @@ pub fn run_backup(
         )));
     }
     manifest.vault = key;
-    let local = scan_local(vault_root)?;
-    let p = plan(&local, &manifest.files);
+    let local = scan_local_detailed(vault_root)?;
+    let p = plan_protected(&local.files, &manifest.files, &local.protected);
     let total = p.upload.len() + p.trash.len();
     let mut out = RunOutcome {
         unchanged: p.unchanged,
+        skipped: local.skipped,
         ..Default::default()
     };
     let mut done = 0usize;
@@ -995,17 +1106,23 @@ pub fn run_backup(
     let result = (|| -> Result<(), AppError> {
         for rel in &p.upload {
             let abs = notes::resolve_in_vault(vault_root, rel)?;
-            if let Ok(bytes) = std::fs::read(&abs) {
-                remote.write_atomic(rel, &bytes)?;
-                manifest.files.insert(
-                    rel.clone(),
-                    ManifestEntry {
-                        size: bytes.len() as u64,
-                        hash: notes::file_version(&bytes),
-                    },
-                );
-                out.uploaded += 1;
-                out.bytes += bytes.len() as u64;
+            match std::fs::read(&abs) {
+                Ok(bytes) => {
+                    remote.write_atomic(rel, &bytes)?;
+                    manifest.files.insert(
+                        rel.clone(),
+                        ManifestEntry {
+                            size: bytes.len() as u64,
+                            hash: notes::file_version(&bytes),
+                        },
+                    );
+                    out.uploaded += 1;
+                    out.bytes += bytes.len() as u64;
+                }
+                // Gone since the scan: its entry is trashed next run.
+                Err(e) if is_not_found(&e) => {}
+                // Unreadable: keep the previous backup and say so.
+                Err(_) => out.skipped += 1,
             }
             done += 1;
             progress(done, total, rel);
@@ -1572,6 +1689,160 @@ mod tests {
         let m = load_manifest(&remote).unwrap();
         assert_eq!(m.files.len(), 1);
         assert!(m.files.contains_key("notes/a.md"));
+    }
+
+    #[test]
+    fn plan_protected_keeps_unreadable_paths() {
+        let e = |h: &str| FileEntry {
+            size: 1,
+            hash: h.into(),
+            mtime: None,
+        };
+        let m = |h: &str| ManifestEntry {
+            size: 1,
+            hash: h.into(),
+        };
+        let local: Listing = [("new", e("n")), ("chg", e("c2")), ("same", e("s"))]
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .collect();
+        let remote: BTreeMap<String, ManifestEntry> = [
+            ("chg", m("c1")),
+            ("same", m("s")),
+            ("gone", m("g")),
+            ("notes/locked.md", m("l")),
+            ("notes/p/x.md", m("x")),
+            ("notes/p/deep/y.md", m("y")),
+            // Shares the folder name as a prefix but is not under it.
+            ("notes/pq.md", m("pq")),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
+        let protected: BTreeSet<String> = ["notes/locked.md", "notes/p"]
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+
+        let p = plan_protected(&local, &remote, &protected);
+        assert_eq!(p.upload, vec!["chg".to_string(), "new".to_string()]);
+        assert_eq!(p.unchanged, 1);
+        assert_eq!(
+            p.trash,
+            vec!["gone".to_string(), "notes/pq.md".to_string()],
+            "protected file and everything under a protected folder must not be trashed"
+        );
+
+        // `plan` is `plan_protected` with nothing protected.
+        assert_eq!(
+            plan(&local, &remote),
+            plan_protected(&local, &remote, &BTreeSet::new())
+        );
+    }
+
+    #[test]
+    fn run_reports_no_skipped_files_on_a_clean_run() {
+        let vault = tempdir().unwrap();
+        let target = tempdir().unwrap();
+        write(vault.path(), "notes/a.md", "A");
+        write(vault.path(), "notes/b.md", "B");
+        let remote = LocalDirFs::new(target.path().to_path_buf());
+
+        let r1 = run_backup(vault.path(), &remote, "s1", 1, &mut noop()).unwrap();
+        assert_eq!(r1.skipped, 0);
+        std::fs::remove_file(vault.path().join("notes/b.md")).unwrap();
+        let r2 = run_backup(vault.path(), &remote, "s2", 2, &mut noop()).unwrap();
+        assert_eq!((r2.trashed, r2.skipped), (1, 0));
+    }
+
+    /// Sets `path`'s Unix mode; returns the previous mode.
+    #[cfg(unix)]
+    fn set_mode(path: &Path, mode: u32) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        let old = std::fs::metadata(path).unwrap().permissions().mode();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        old
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_keeps_backup_of_unreadable_file() {
+        let vault = tempdir().unwrap();
+        let target = tempdir().unwrap();
+        write(vault.path(), "notes/a.md", "A");
+        write(vault.path(), "notes/b.md", "B");
+        let remote = LocalDirFs::new(target.path().to_path_buf());
+        let r1 = run_backup(vault.path(), &remote, "s1", 1, &mut noop()).unwrap();
+        assert_eq!(r1.uploaded, 2);
+        let before = load_manifest(&remote).unwrap();
+
+        let locked = vault.path().join("notes/b.md");
+        let old = set_mode(&locked, 0o000);
+        if std::fs::read(&locked).is_ok() {
+            // Running as root: permissions don't block reads, nothing to test.
+            set_mode(&locked, old);
+            return;
+        }
+        let r2 = run_backup(vault.path(), &remote, "s2", 2, &mut noop());
+        set_mode(&locked, old);
+
+        let r2 = r2.unwrap();
+        assert_eq!(
+            std::fs::read_to_string(target.path().join("notes/b.md")).unwrap(),
+            "B"
+        );
+        assert!(!target.path().join(".naiteh-backup/trash").exists());
+        let after = load_manifest(&remote).unwrap();
+        assert_eq!(
+            after.files.get("notes/b.md").map(|e| &e.hash),
+            before.files.get("notes/b.md").map(|e| &e.hash)
+        );
+        assert!(after.files.contains_key("notes/a.md"));
+        assert_eq!(r2.trashed, 0);
+        assert_eq!(r2.skipped, 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_keeps_backup_of_unlistable_folder() {
+        let vault = tempdir().unwrap();
+        let target = tempdir().unwrap();
+        write(vault.path(), "notes/a.md", "A");
+        write(vault.path(), "notes/p/x.md", "X");
+        write(vault.path(), "notes/p/y.md", "Y");
+        let remote = LocalDirFs::new(target.path().to_path_buf());
+        let r1 = run_backup(vault.path(), &remote, "s1", 1, &mut noop()).unwrap();
+        assert_eq!(r1.uploaded, 3);
+        let before = load_manifest(&remote).unwrap();
+
+        let folder = vault.path().join("notes/p");
+        let old = set_mode(&folder, 0o000);
+        if std::fs::read_dir(&folder).is_ok() {
+            // Running as root: permissions don't block listing, nothing to test.
+            set_mode(&folder, old);
+            return;
+        }
+        let r2 = run_backup(vault.path(), &remote, "s2", 2, &mut noop());
+        set_mode(&folder, old);
+
+        let r2 = r2.unwrap();
+        for rel in ["notes/p/x.md", "notes/p/y.md"] {
+            assert!(
+                target.path().join(rel).is_file(),
+                "{rel} must stay on target"
+            );
+        }
+        assert!(!target.path().join(".naiteh-backup/trash").exists());
+        let after = load_manifest(&remote).unwrap();
+        for rel in ["notes/p/x.md", "notes/p/y.md"] {
+            assert_eq!(
+                after.files.get(rel).map(|e| &e.hash),
+                before.files.get(rel).map(|e| &e.hash),
+                "{rel} manifest entry must be kept"
+            );
+        }
+        assert_eq!(r2.trashed, 0);
+        assert!(r2.skipped >= 1, "skipped = {}", r2.skipped);
     }
 
     #[test]
@@ -2187,5 +2458,68 @@ mod tests {
         assert!(!r.binary);
         let b = read_result(vec![0xff, 0xfe]);
         assert!(b.binary && b.content.is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_counts_upload_time_read_failures_and_keeps_old_backup() {
+        // Spec "Upload-time read failure is counted": the file is readable
+        // during the scan and becomes unreadable before its upload.
+        let vault = tempdir().unwrap();
+        let target = tempdir().unwrap();
+        write(vault.path(), "notes/a.md", "A");
+        write(vault.path(), "notes/c.md", "C1");
+        let remote = LocalDirFs::new(target.path().to_path_buf());
+        run_backup(vault.path(), &remote, "s1", 1, &mut noop()).unwrap();
+        let old_hash = load_manifest(&remote).unwrap().files["notes/c.md"]
+            .hash
+            .clone();
+
+        write(vault.path(), "notes/a.md", "A2");
+        write(vault.path(), "notes/c.md", "C2");
+        let c = vault.path().join("notes/c.md");
+        let mut old_mode = None;
+        // Uploads run in path order: lock c.md right after a.md is uploaded.
+        let r = run_backup(vault.path(), &remote, "s2", 2, &mut |_, _, rel: &str| {
+            if rel == "notes/a.md" && old_mode.is_none() {
+                old_mode = Some(set_mode(&c, 0o000));
+            }
+        });
+        let still_readable = std::fs::read(&c).is_ok();
+        if let Some(m) = old_mode {
+            set_mode(&c, m);
+        }
+        if still_readable {
+            return; // running as root: permissions don't block reads
+        }
+
+        let r = r.unwrap();
+        assert_eq!((r.uploaded, r.trashed, r.skipped), (1, 0, 1));
+        assert_eq!(
+            std::fs::read_to_string(target.path().join("notes/c.md")).unwrap(),
+            "C1"
+        );
+        let m = load_manifest(&remote).unwrap();
+        assert_eq!(m.files["notes/c.md"].hash, old_hash);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn non_utf8_names_count_as_skipped_unless_excluded() {
+        use std::os::unix::ffi::OsStrExt;
+        let vault = tempdir().unwrap();
+        let target = tempdir().unwrap();
+        write(vault.path(), "notes/a.md", "A");
+        let notes_dir = vault.path().join("notes");
+        // A real note with a non-UTF-8 name can't be backed up: skipped.
+        let bad = notes_dir.join(std::ffi::OsStr::from_bytes(b"\xffnote.md"));
+        // Junk the backup excludes anyway (`*.tmp`): not a skip.
+        let junk = notes_dir.join(std::ffi::OsStr::from_bytes(b"\xffjunk.tmp"));
+        if std::fs::write(&bad, "x").is_err() || std::fs::write(&junk, "x").is_err() {
+            return; // filesystem refuses non-UTF-8 names
+        }
+        let remote = LocalDirFs::new(target.path().to_path_buf());
+        let r = run_backup(vault.path(), &remote, "s1", 1, &mut noop()).unwrap();
+        assert_eq!((r.uploaded, r.skipped), (1, 1));
     }
 }
