@@ -281,11 +281,52 @@ The Search panel only calls `search_text` once the trimmed query has at least
 Tags come from front matter in either flow (`tags: [a, b]`) or block-list
 (`tags:` + `- a` lines) form; see vault-and-data.md, "Front-matter schema".
 
+## Tasks
+
+```rust
+tasks_list() -> Result<TaskList, AppError>   // { items: Vec<TaskItem>, truncated }
+```
+
+Read-only overview of every GFM task item in `notes/` + `journal/` Markdown,
+for Home's task panel and agenda ([Domain Model → Tasks](domain-model.md#tasks)).
+Takes no arguments; the file list and titles come from the index snapshot.
+Parsed tasks come from an **in-memory task cache** (`services::tasks::TaskCache`)
+keyed by `(relPath, mtime, size)` that holds only the parsed items — never
+file text — for one vault (switching vaults drops it), pruned to the
+snapshot's files on every call, with its own lock (a listing never blocks
+`search_text`). A repeat listing re-reads only changed files. Items are in
+`relPath` then `line` order, at most **5000** (`truncated: true` beyond that).
+
+- A task line is optional indentation, a list marker (`-`, `*`, `+`, or 1–9
+  digits then `.`/`)`), whitespace, `[ ]`/`[x]`/`[X]`, whitespace, then text
+  — the same marker set the viewer toggles (`lib/markdownTasks.ts`). Lines
+  inside ```` ``` ```` / `~~~` fences (up to 3 spaces of indent; closed by the
+  same character, at least as long) are skipped; an unclosed fence hides the
+  rest of the file. A backtick run followed by more backticks on the same line
+  (```` ```npm i``` ````) is inline code, not a fence. Not handled: tasks in
+  block quotes (`> - [ ] x`) are not listed, and code blocks indented 4+
+  spaces are not recognised as code. Only spaces and tabs are trimmed.
+- `line` is 1-based over the whole file (front matter included); `text` is
+  the trimmed rest of the line, cut to 300 chars (no ellipsis).
+- `due` is the first valid `@YYYY-MM-DD` or `📅 YYYY-MM-DD` in the text
+  (invalid calendar dates are ignored); `text` keeps it unchanged.
+
+There is no task write command. Home toggles an item by flipping its box in
+the source: through the live editor when the file is the open document
+(normal autosave), otherwise `notes_read` → check that `line` still holds
+the same text and done state → `notes_write` / `journal_save` with the read
+version and originating vault root. A changed line or `StaleWrite` writes
+nothing and re-lists. Home's quick add appends `- [ ] <text>` to today's
+scratchpad through the editor. Home shows the open document's tasks from the
+live editor text (a frontend twin of the parser, `features/home/taskParse.ts`)
+and calls `tasks_list` on mount, after a save that changed that file's task
+lines, and after vault changes — coalesced (300 ms, one request in flight).
+
 ## Threading
 
 Every command that reads or walks the vault — `notes_list`, `notes_read`,
 `notes_version`, `notes_list_dirs`, `quick_list`, `journal_open`, `journal_month_meta`,
-`activity_recent`, `timeline_*`, `tags_*`, `search_text` — is `async` and does
+`activity_recent`, `timeline_*`, `tags_*`, `search_text`, `tasks_list` — is `async` and does
 its filesystem work on the blocking pool (`services::fs::run_blocking`), as do
 the vault-mutating notes / journal / attachment / Evernote commands and the
 Argon2-running auth commands. A synchronous Tauri command would run on the

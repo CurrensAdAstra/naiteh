@@ -135,6 +135,23 @@ export interface SearchHit {
   excerpt: string;
 }
 
+/** One GFM task item in a vault document (wiki: domain-model "Tasks"). */
+export interface TaskItem {
+  relPath: string;
+  title: string;
+  /** 1-based line in the whole file, front matter included. */
+  line: number;
+  text: string;
+  done: boolean;
+  /** `YYYY-MM-DD` from `@YYYY-MM-DD` / `📅 YYYY-MM-DD`, if valid. */
+  due: string | null;
+}
+
+export interface TaskList {
+  items: TaskItem[];
+  truncated: boolean;
+}
+
 export interface SyncStatus {
   remoteUrl: string | null;
   branch: string;

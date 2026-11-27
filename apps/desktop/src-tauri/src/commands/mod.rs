@@ -12,5 +12,6 @@ pub mod search;
 pub mod settings;
 pub mod sync;
 pub mod tags;
+pub mod tasks;
 pub mod vault;
 pub mod workspace;

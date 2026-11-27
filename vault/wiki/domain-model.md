@@ -344,6 +344,27 @@ The audit log is append-only JSONL at `<app-config-dir>/audit-log.jsonl`,
 rotated to `audit-log.1.jsonl` at 5 MiB. Audit reads and work-event logging
 validate the active token, not an account role.
 
+## Tasks
+
+Derived from Markdown on every listing; there is no task store or task ID
+(see [IPC API → Tasks](ipc-api.md#tasks)).
+
+```rust
+pub struct TaskItem {        // camelCase on the wire
+    pub rel_path: String,    // notes/… or journal/…
+    pub title: String,       // the document's NoteMeta.title
+    pub line: u32,           // 1-based, whole file incl. front matter
+    pub text: String,        // trimmed, <= 300 chars
+    pub done: bool,          // [x] / [X]
+    pub due: Option<String>, // "YYYY-MM-DD" from @YYYY-MM-DD or 📅 YYYY-MM-DD
+}
+
+pub struct TaskList {
+    pub items: Vec<TaskItem>,  // relPath then line order, <= 5000
+    pub truncated: bool,
+}
+```
+
 ## Calendar subscriptions
 
 Read-only iCal feeds (see [IPC API](ipc-api.md#calendar-subscriptions)).

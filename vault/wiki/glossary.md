@@ -14,6 +14,7 @@ pinned: false
 | Journal entry | A `.md` file in `journal/`; one per local date |
 | Scratchpad | Home's editor for today's local-date journal entry, using normal autosave and conflict handling |
 | Quick note / Capture | A note in `notes/_inbox/`, captured from Home or Journal mode |
+| Task | A GFM task-list item (`- [ ] …` / `- [x] …`) in any note or journal entry; `@YYYY-MM-DD` or `📅 YYYY-MM-DD` in it sets a due date. Listed on Home; there is no separate task store |
 | Note | Any Markdown file under `<vault>/notes/` |
 | Project | A user-defined folder under `<vault>/notes/`. No separate dir |
 | Sync | User-facing name for Git-backed backup/synchronization |

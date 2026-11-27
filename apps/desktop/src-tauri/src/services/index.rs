@@ -58,6 +58,7 @@ const MAX_BUILD_ATTEMPTS: usize = 3;
 pub struct TagIndex {
     inner: Arc<StdMutex<HashMap<PathBuf, Slot>>>,
     contents: Arc<StdMutex<ContentCache>>,
+    tasks: Arc<StdMutex<crate::services::tasks::TaskCache>>,
 }
 
 /// A file's text plus its lowercased form (lowercased once per read).
@@ -298,6 +299,23 @@ impl TagIndex {
         let mut cache = self.contents.lock().unwrap_or_else(|p| p.into_inner());
         if cache.vault.as_deref() != Some(key.as_path()) {
             cache.entries.clear();
+            cache.vault = Some(key);
+        }
+        f(&mut cache)
+    }
+
+    /// Run `f` with the task cache for `vault_root` (`tasks_list`). Like
+    /// [`Self::with_contents`] it holds a single vault, but it has its own
+    /// lock, so a task listing never blocks a search.
+    pub fn with_tasks<R>(
+        &self,
+        vault_root: &Path,
+        f: impl FnOnce(&mut crate::services::tasks::TaskCache) -> R,
+    ) -> R {
+        let key = canonical_or_owned(vault_root);
+        let mut cache = self.tasks.lock().unwrap_or_else(|p| p.into_inner());
+        if cache.vault.as_deref() != Some(key.as_path()) {
+            cache.clear();
             cache.vault = Some(key);
         }
         f(&mut cache)
