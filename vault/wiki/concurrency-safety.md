@@ -126,7 +126,10 @@ pinned: false
   list nothing when the folder itself resolves outside the vault (e.g.
   `notes` is a symlink to elsewhere); symlinks below it — including linked
   `.md` files in the inbox or a journal month — are never followed. A
-  dangling symlink is never treated as a missing path. A **folder backup
+  dangling symlink is never treated as a missing path. A watcher event for a
+  vault path that no longer resolves inside the vault (a note replaced by a
+  link to elsewhere) is not reported but still invalidates the index, so
+  search stops reading it. A **folder backup
   target** (Drive folder) applies the same check to every read, write,
   rename and delete, for the entry and its parent folder: a path that
   resolves outside the target folder is refused (`InvalidPath`), though the

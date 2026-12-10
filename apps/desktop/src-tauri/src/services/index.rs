@@ -445,7 +445,10 @@ fn build_incremental(vault_root: &Path, docs: &mut DocCache) -> Result<TagSnapsh
                 // that raced a change must be retried next build.
                 let unchanged = std::fs::metadata(&path)
                     .is_ok_and(|m| m.modified().ok() == modified && m.len() == size);
-                (doc, read_ok && unchanged)
+                // A file whose meta could not be built is not cached
+                // either: the failure may be transient.
+                let cacheable = read_ok && unchanged && doc.is_some();
+                (doc, cacheable)
             }
         };
         let at = doc.as_ref().map(|_| notes_out.len());

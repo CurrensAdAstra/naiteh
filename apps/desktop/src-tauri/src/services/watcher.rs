@@ -247,6 +247,15 @@ fn run_loop(ctx: Context, rx: mpsc::Receiver<notify::Result<Event>>) {
 
 /// Turn one debounce window of raw events into a `vault:changed` batch.
 fn flush(ctx: &Context, canon_root: &Path, pending: Vec<(PathBuf, RawKind)>, overflow: bool) {
+    // A path under the vault that no longer resolves inside it (e.g. a
+    // note replaced by a symlink to elsewhere) is not reported, but the
+    // index may still list it: drop the snapshot so search stops reading it.
+    if pending.iter().any(|(abs, _)| {
+        (abs.starts_with(&ctx.root) || abs.starts_with(canon_root))
+            && to_rel(canon_root, abs).is_none()
+    }) {
+        ctx.index.invalidate(&ctx.root);
+    }
     let rel_raw: Vec<(String, RawKind)> = pending
         .iter()
         .filter_map(|(abs, kind)| to_rel(canon_root, abs).map(|rel| (rel, *kind)))
@@ -587,6 +596,43 @@ mod tests {
                 Some("notes/sub/a.md")
             );
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_path_that_now_resolves_outside_still_invalidates_the_index() {
+        let vault = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        crate::services::fs::atomic_write(&vault.path().join("notes/a.md"), b"inside").unwrap();
+        crate::services::fs::atomic_write(&outside.path().join("x.md"), b"secret").unwrap();
+        let index = TagIndex::default();
+        let before = index.get_or_build(vault.path()).unwrap();
+        assert_eq!(before.notes.len(), 1);
+        // A sync replaces the note with a link to an outside file.
+        std::fs::remove_file(vault.path().join("notes/a.md")).unwrap();
+        std::os::unix::fs::symlink(outside.path().join("x.md"), vault.path().join("notes/a.md"))
+            .unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let (etx, _erx) = mpsc::channel();
+        let ctx = Context {
+            root: vault.path().to_path_buf(),
+            root_str: vault.path().to_string_lossy().into_owned(),
+            sink: Arc::new(ChannelSink {
+                changed: Mutex::new(tx),
+                errors: Mutex::new(etx),
+            }),
+            index: index.clone(),
+            stop: Arc::new(AtomicBool::new(false)),
+        };
+        let canon = vault.path().canonicalize().unwrap();
+        flush(
+            &ctx,
+            &canon,
+            vec![(vault.path().join("notes/a.md"), RawKind::Modified)],
+            false,
+        );
+        let after = index.get_or_build(vault.path()).unwrap();
+        assert!(!Arc::ptr_eq(&before, &after), "index must be invalidated");
     }
 
     // ── integration: real watcher on a temp vault ─────────────────────

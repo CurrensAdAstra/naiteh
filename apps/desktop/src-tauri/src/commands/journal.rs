@@ -855,7 +855,7 @@ mod tests {
     fn quick_list_and_month_meta_ignore_links_to_outside_files() {
         let vault = tempfile::tempdir().unwrap();
         let outside = tempfile::tempdir().unwrap();
-        std::fs::write(outside.path().join("x.md"), "# Secret title\nsecret").unwrap();
+        fsx::atomic_write(&outside.path().join("x.md"), b"# Secret title\nsecret").unwrap();
         // A real inbox holding a symlinked note.
         std::fs::create_dir_all(vault.path().join("notes/_inbox")).unwrap();
         std::os::unix::fs::symlink(
@@ -882,7 +882,7 @@ mod tests {
     fn quick_list_ignores_an_inbox_linked_outside() {
         let vault = tempfile::tempdir().unwrap();
         let outside = tempfile::tempdir().unwrap();
-        std::fs::write(outside.path().join("x.md"), "# Secret").unwrap();
+        fsx::atomic_write(&outside.path().join("x.md"), b"# Secret").unwrap();
         std::fs::create_dir_all(vault.path().join("notes")).unwrap();
         std::os::unix::fs::symlink(outside.path(), vault.path().join("notes/_inbox")).unwrap();
         assert!(quick_list_impl(vault.path(), 50).unwrap().is_empty());
