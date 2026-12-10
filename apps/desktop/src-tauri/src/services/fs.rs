@@ -32,6 +32,30 @@ pub const TMP_MARKER: &str = ".tmp.";
 /// rename (`.<name>.rename.<suffix>`); filtered out likewise.
 pub const RENAME_MARKER: &str = ".rename.";
 
+/// Longest file name (bytes) on ext4 / APFS; NTFS allows 255 UTF-16 units,
+/// which is never fewer characters.
+pub const MAX_NAME_BYTES: usize = 255;
+/// Most bytes a temporary name adds to the name it is made from: `.`, the
+/// longer marker and `<pid>-<nanos>-<counter>` at their widest.
+pub const TEMP_NAME_OVERHEAD: usize = 1 + 8 + 10 + 1 + 19 + 1 + 20;
+
+/// Hidden temporary sibling name for `file_name`:
+/// `.<file_name><marker><suffix>`, with `file_name` cut (on a char
+/// boundary) when the whole would exceed [`MAX_NAME_BYTES`]. Temp names
+/// are recognised by their marker only, so a cut prefix is harmless.
+fn temp_name(file_name: &str, marker: &str) -> String {
+    let suffix = unique_suffix();
+    let overhead = 1 + marker.len() + suffix.len();
+    // The slug budget (notes::MAX_SLUG_BYTES) relies on this bound.
+    debug_assert!(overhead <= TEMP_NAME_OVERHEAD, "{overhead}");
+    let budget = MAX_NAME_BYTES.saturating_sub(overhead);
+    let mut end = file_name.len().min(budget);
+    while !file_name.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!(".{}{marker}{suffix}", &file_name[..end])
+}
+
 fn unique_suffix() -> String {
     let pid = std::process::id();
     let nanos = SystemTime::now()
@@ -60,7 +84,7 @@ pub fn atomic_write(target: &Path, contents: &[u8]) -> Result<(), AppError> {
         .to_string_lossy()
         .into_owned();
 
-    let tmp_path: PathBuf = parent.join(format!(".{file_name}{TMP_MARKER}{}", unique_suffix()));
+    let tmp_path: PathBuf = parent.join(temp_name(&file_name, TMP_MARKER));
 
     let write_result = (|| -> Result<(), AppError> {
         let mut f = File::create(&tmp_path)?;
@@ -215,7 +239,7 @@ pub fn rename_entry(from: &Path, to: &Path) -> Result<(), AppError> {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let tmp = parent.join(format!(".{name}{RENAME_MARKER}{}", unique_suffix()));
+    let tmp = parent.join(temp_name(&name, RENAME_MARKER));
     fs::rename(from, &tmp).map_err(|e| AppError::Io(e.to_string()))?;
     if let Err(e) = fs::rename(&tmp, to) {
         // Put it back so the user doesn't lose the entry to a hidden name.
@@ -251,6 +275,40 @@ mod tests {
     use super::*;
     use serde::Deserialize;
     use tempfile::tempdir;
+
+    #[test]
+    fn atomic_write_saves_a_file_whose_name_is_near_255_bytes() {
+        let dir = tempdir().unwrap();
+        // 82 × 3 + 3 = 249 bytes; the temp name must not exceed 255.
+        let name = format!("{}.md", "가".repeat(82));
+        let target = dir.path().join(&name);
+        // 249 bytes fit ext4, APFS and NTFS (83 UTF-16 units).
+        std::fs::write(&target, b"old").unwrap();
+        atomic_write(&target, b"new").unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "new");
+        let leftovers: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains(TMP_MARKER))
+            .collect();
+        assert!(leftovers.is_empty());
+    }
+
+    #[test]
+    fn temp_names_stay_within_255_bytes_and_keep_their_marker() {
+        for name in [
+            "a.md".to_string(),
+            format!("{}.md", "가".repeat(84)),
+            "😀".repeat(63),
+        ] {
+            for marker in [TMP_MARKER, RENAME_MARKER] {
+                let t = temp_name(&name, marker);
+                assert!(t.len() <= MAX_NAME_BYTES, "{} bytes", t.len());
+                assert!(t.starts_with('.') && t.contains(marker));
+            }
+        }
+        assert!(temp_name("a.md", TMP_MARKER).starts_with(".a.md.tmp."));
+    }
 
     #[test]
     fn atomic_write_creates_file_and_parents() {

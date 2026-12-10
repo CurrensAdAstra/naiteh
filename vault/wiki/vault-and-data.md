@@ -168,13 +168,21 @@ escape). Returned `relPath` values always use forward slashes.
 - **New notes** (`notes_create`) and **Evernote imports** derive the file /
   folder name from the title with `notes::slugify`: alphanumerics (any
   script) lower-cased, every run of other characters collapsed to one `-`,
-  leading `-` trimmed; capped at **80 characters** (counted as chars, not
-  bytes); trailing `-`, `.` and spaces removed; `untitled` when nothing is
-  left. A Windows reserved device name (`CON`, `PRN`, `AUX`, `NUL`,
+  leading `-` trimmed; capped at **80 characters and 150 UTF-8 bytes**
+  (whichever is reached first, on a character boundary — 50 Korean
+  syllables), so the note, its `-N` / conflict-sidecar variants and the
+  temporary file used to write it stay within the 255-byte name limit of
+  ext4 / APFS; trailing `-`, `.` and spaces removed; `untitled` when nothing
+  is left. A Windows reserved device name (`CON`, `PRN`, `AUX`, `NUL`,
   `CONIN$`, `CONOUT$`, `COM0`–`COM9`, `LPT0`–`LPT9`, case-insensitive, also
   with an extension) gets `-note` appended (`con` → `con-note`) on every OS,
   so vaults stay portable. Collisions get `-1`, `-2`, … (`notes_create`) or
   `-2`, `-3`, … (Evernote).
+- **Temporary names**: every write goes through a hidden sibling
+  `.<name>.tmp.<pid>-<nanos>-<n>` (a case-only rename uses `.rename.`) that is
+  renamed over the target. When that would exceed 255 bytes, `<name>` is cut
+  on a character boundary; the watcher and backup recognise these names by
+  the marker alone.
 - **Quick notes**: `notes/_inbox/YYYY-MM-DDTHH-MM-SS.md` (local time), `-1`,
   `-2`, … on collision.
 - **Titles in front matter** (and every string the Evernote importer writes:

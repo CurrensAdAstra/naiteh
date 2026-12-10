@@ -613,14 +613,19 @@ pub fn resolve_in_vault(vault_root: &Path, rel_path: &str) -> Result<PathBuf, Ap
     Ok(target)
 }
 
-/// Maximum slug length in characters (not bytes). 80 chars of even
-/// 4-byte UTF-8 stays well under the common 255-byte name limit once a
-/// `-N` disambiguator and `.md` are appended.
+/// Maximum slug length in characters.
 pub const MAX_SLUG_CHARS: usize = 80;
+/// Maximum slug length in UTF-8 bytes. Names are limited to 255 bytes
+/// (ext4, APFS), and a slug grows into `<slug>-9999.conflict-<stamp>.md`
+/// (+37) whose atomic-write temp name adds up to
+/// [`crate::services::fs::TEMP_NAME_OVERHEAD`] more: 150 + 37 + 60 ≤ 255.
+/// (80 characters alone is not enough: 80 Korean syllables are 240 bytes.)
+pub const MAX_SLUG_BYTES: usize = 150;
 
 /// Convert a free-form title into a filesystem-safe slug. Returns
 /// `"untitled"` when the title contains no alphanumerics. The result is
-/// capped at [`MAX_SLUG_CHARS`] (on a char boundary), never ends in
+/// capped at [`MAX_SLUG_CHARS`] and [`MAX_SLUG_BYTES`] (on a char
+/// boundary), never ends in
 /// `-`, `.` or a space, and never collides with a Windows reserved
 /// device name (`con` → `con-note`).
 pub fn slugify(title: &str) -> String {
@@ -642,6 +647,9 @@ pub fn slugify(title: &str) -> String {
         .chars()
         .take(MAX_SLUG_CHARS)
         .collect();
+    while slug.len() > MAX_SLUG_BYTES {
+        slug.pop();
+    }
     while slug.ends_with(['-', '.', ' ']) {
         slug.pop();
     }
@@ -956,15 +964,45 @@ mod tests {
 
     #[test]
     fn slugify_caps_length_on_a_char_boundary() {
+        // ASCII hits the character cap; Korean (3 bytes each) hits the
+        // byte cap first (d1-slug-byte-limit), still on a char boundary.
+        assert_eq!(slugify(&"a".repeat(200)).chars().count(), MAX_SLUG_CHARS);
         let long = "가".repeat(200);
         let slug = slugify(&long);
-        assert_eq!(slug.chars().count(), MAX_SLUG_CHARS);
+        assert_eq!(slug.chars().count(), MAX_SLUG_BYTES / 3);
+        assert!(slug.chars().all(|c| c == '가'));
         // Truncation landing right after a separator must not leave a
         // trailing dash.
         let tricky = format!("{} tail", "a".repeat(MAX_SLUG_CHARS - 1));
         let slug = slugify(&tricky);
         assert!(!slug.ends_with('-'), "got {slug}");
         assert!(slug.chars().count() <= MAX_SLUG_CHARS);
+    }
+
+    #[test]
+    fn slugify_caps_bytes_so_every_derived_name_fits_255() {
+        for long in ["가".repeat(200), "😀".repeat(200), "a".repeat(300)] {
+            let slug = slugify(&long);
+            assert!(slug.len() <= MAX_SLUG_BYTES, "{} bytes", slug.len());
+            assert!(slug.chars().count() <= MAX_SLUG_CHARS);
+            // Longest real name: disambiguated conflict sidecar.
+            let name = format!("{slug}-9999.conflict-2026-05-09T10-00-00.md");
+            assert!(name.len() + crate::services::fs::TEMP_NAME_OVERHEAD <= 255);
+        }
+        assert_eq!(
+            slugify(&"가".repeat(200)).chars().count(),
+            MAX_SLUG_BYTES / 3
+        );
+    }
+
+    #[test]
+    fn long_korean_title_note_can_be_created_and_saved() {
+        let v = tempfile::tempdir().unwrap();
+        let rel = format!("notes/{}.md", slugify(&"가".repeat(200)));
+        let path = v.path().join(&rel);
+        crate::services::fs::atomic_write(&path, b"one").unwrap();
+        crate::services::fs::atomic_write(&path, b"two").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "two");
     }
 
     #[test]
