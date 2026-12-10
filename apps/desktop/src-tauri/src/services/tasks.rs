@@ -24,23 +24,25 @@ pub struct ParsedTask {
 /// Every task item in `text`, outside fenced code blocks, in line order.
 pub fn parse_tasks(text: &str) -> Vec<ParsedTask> {
     let mut out = Vec::new();
-    // Open fence: (char, length).
-    let mut fence: Option<(char, usize)> = None;
+    // Open fence: (char, length, indent columns).
+    let mut fence: Option<(char, usize, usize)> = None;
     for (idx, raw) in text.lines().enumerate() {
         let line = raw.strip_suffix('\r').unwrap_or(raw);
-        if let Some((ch, len)) = fence {
-            if let Some((c, n, rest)) = fence_marker(line) {
-                if c == ch && n >= len && blank_trim(rest).is_empty() {
+        if let Some((ch, len, open_indent)) = fence {
+            if let Some((c, n, rest, indent)) = fence_marker(line) {
+                // A closer may sit at most 3 columns deeper than its opener,
+                // so an indented "```" inside a top-level block is content.
+                if c == ch && n >= len && indent <= open_indent + 3 && blank_trim(rest).is_empty() {
                     fence = None;
                 }
             }
             continue;
         }
-        if let Some((c, n, info)) = fence_marker(line) {
+        if let Some((c, n, info, indent)) = fence_marker(line) {
             // A backtick fence's info string cannot contain a backtick, so
             // "```npm i```" is inline code, not a fence (CommonMark).
             if !(c == '`' && info.contains('`')) {
-                fence = Some((c, n));
+                fence = Some((c, n, indent));
                 continue;
             }
         }
@@ -63,16 +65,20 @@ fn blank_trim(s: &str) -> &str {
     s.trim_matches([' ', '\t'])
 }
 
-/// A code fence opener/closer: up to 3 spaces, then 3+ backticks or tildes.
-fn fence_marker(line: &str) -> Option<(char, usize, &str)> {
-    let indent = line.len() - line.trim_start_matches(' ').len();
-    if indent > 3 {
-        return None;
-    }
-    let rest = &line[indent..];
+/// A code fence opener/closer: any spaces or tabs, then 3+ backticks or
+/// tildes. Any indent (not CommonMark's 0–3) so a fence nested in a list
+/// item is seen; the cost is that an indented code block starting with
+/// ```` ``` ```` also opens one.
+/// Returns `(char, run length, rest, indent columns)`; a tab counts as 4.
+fn fence_marker(line: &str) -> Option<(char, usize, &str, usize)> {
+    let rest = line.trim_start_matches([' ', '\t']);
+    let indent = line[..line.len() - rest.len()]
+        .chars()
+        .map(|c| if c == '\t' { 4 } else { 1 })
+        .sum();
     let ch = rest.chars().next().filter(|c| *c == '`' || *c == '~')?;
     let n = rest.len() - rest.trim_start_matches(ch).len();
-    (n >= 3).then(|| (ch, n, &rest[n..]))
+    (n >= 3).then(|| (ch, n, &rest[n..], indent))
 }
 
 /// `<indent><marker><gap>[ ]<gap><text>` → (done, text). Same marker set
@@ -310,6 +316,32 @@ mod tests {
     fn indented_fence_is_still_a_fence() {
         let src = "  ```\n- [ ] code\n  ```\n- [ ] out\n";
         assert_eq!(parse_tasks(src), vec![task(4, "out", false, None)]);
+    }
+
+    #[test]
+    fn fence_nested_in_a_list_item_is_seen_whatever_its_indent() {
+        let src = "100. Example\n     ```\n     - [ ] sample\n     ```\n- [ ] real\n\
+                   \t```\n- [ ] tab code\n\t```\n";
+        assert_eq!(parse_tasks(src), vec![task(5, "real", false, None)]);
+    }
+
+    #[test]
+    fn deeper_indented_marker_does_not_close_a_top_level_fence() {
+        let src = "```\n    ```\n- [ ] sample\n```\n- [ ] real\n";
+        assert_eq!(parse_tasks(src), vec![task(5, "real", false, None)]);
+    }
+
+    #[test]
+    fn due_dates_in_early_years_match_the_frontend() {
+        let got: Vec<_> =
+            parse_tasks("- [ ] old @0099-01-01\n- [ ] zero @0000-02-29\n- [ ] bad @0099-02-29\n")
+                .into_iter()
+                .map(|t| t.due)
+                .collect();
+        assert_eq!(
+            got,
+            vec![Some("0099-01-01".into()), Some("0000-02-29".into()), None]
+        );
     }
 
     #[test]

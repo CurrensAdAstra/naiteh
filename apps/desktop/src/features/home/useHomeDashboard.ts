@@ -19,9 +19,24 @@ function signature(tasks: readonly Pick<ParsedTask, "line" | "text" | "done" | "
   return JSON.stringify(tasks.map((t) => [t.line, t.text, t.done, t.due]));
 }
 
-/** Task signature of the open document's live text ("" when none). */
+/** [`signature`] without line numbers: which tasks, not where. */
+function lineFreeSignature(sig: string): string {
+  return JSON.stringify((JSON.parse(sig) as unknown[][]).map((t) => t.slice(1)));
+}
+
+let memoContent: string | null = null;
+let memoSig = "[]";
+
+/**
+ * Task signature of a document's text. The last result is memoised, so
+ * editor-store updates that don't change the text cost a string compare.
+ */
 function liveSignature(content: string): string {
-  return content.includes("[") ? signature(parseTasks(content)) : "[]";
+  if (content !== memoContent) {
+    memoContent = content;
+    memoSig = content.includes("[") ? signature(parseTasks(content)) : "[]";
+  }
+  return memoSig;
 }
 
 /**
@@ -44,6 +59,9 @@ export function useHomeDashboard(today: string) {
   const [events, setEvents] = useState<CalendarEvent[]>([]);
   const [eventsError, setEventsError] = useState<string | null>(null);
   const tasksRef = useRef<TaskList | null>(null);
+  // Last task signature seen per file from a save, so a listing that was
+  // cut off before that file costs at most one re-list (not one per save).
+  const savedSig = useRef(new Map<string, string>());
   const alive = useRef(true);
   const inFlight = useRef(false);
   const again = useRef(false);
@@ -72,6 +90,9 @@ export function useHomeDashboard(today: string) {
           setTasks(list);
           setTasksError(null);
         } catch (e) {
+          // The list is stale: forget what saves claimed, so the next save
+          // compares against the listing and retries.
+          savedSig.current.clear();
           if (alive.current) setTasksError(formatAppError(e));
         }
       } while (again.current && alive.current);
@@ -104,8 +125,17 @@ export function useHomeDashboard(today: string) {
   }, [contentVersion, scheduleRefresh]);
 
   useEffect(() => onSaved((source, content) => {
-    const listed = (tasksRef.current?.items ?? NO_TASKS).filter((t) => t.relPath === source.relPath);
-    if (liveSignature(content) !== signature(listed)) scheduleRefresh();
+    const listing = tasksRef.current;
+    const listed = (listing?.items ?? NO_TASKS).filter((t) => t.relPath === source.relPath);
+    // A file the cut-off listing left out gains nothing from a re-list
+    // when only its line numbers moved: compare which tasks it has.
+    const omitted = listing?.truncated === true && listed.length === 0;
+    const full = liveSignature(content);
+    const sig = omitted ? `o:${lineFreeSignature(full)}` : full;
+    const prev = savedSig.current.get(source.relPath)
+      ?? (omitted ? `o:${lineFreeSignature(signature(listed))}` : signature(listed));
+    savedSig.current.set(source.relPath, sig);
+    if (sig !== prev) scheduleRefresh();
   }), [scheduleRefresh]);
 
   useEffect(() => {

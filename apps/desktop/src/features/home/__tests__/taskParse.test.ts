@@ -40,4 +40,28 @@ describe("parseTasks (frontend twin of services/tasks.rs)", () => {
     const long = "가".repeat(TEXT_MAX_CHARS + 5);
     expect(parseTasks(`- [ ] ${long}\n`)[0]?.text).toBe("가".repeat(TEXT_MAX_CHARS));
   });
+
+  it("sees a fence nested in a list item, whatever its indent (Codex R3)", () => {
+    const src = "100. Example\n     ```\n     - [ ] sample\n     ```\n- [ ] real\n\t```\n- [ ] tab code\n\t```\n";
+    expect(parseTasks(src).map((t) => [t.line, t.text])).toEqual([[5, "real"]]);
+  });
+
+  it("accepts due dates in years 0000-0099 like the backend (Codex R8)", () => {
+    expect(parseTasks("- [ ] old @0099-01-01\n- [ ] zero @0000-02-29\n- [ ] bad @0099-02-29\n").map((t) => t.due))
+      .toEqual(["0099-01-01", "0000-02-29", null]);
+  });
+
+  it("does not close a top-level fence with a deeper-indented marker (Codex fix-review R1)", () => {
+    const src = "```\n    ```\n- [ ] sample\n```\n- [ ] real\n";
+    expect(parseTasks(src).map((t) => [t.line, t.text])).toEqual([[5, "real"]]);
+  });
+
+  it("trims long inner whitespace runs in linear time (Codex fix-review R4)", () => {
+    const body = `x${" ".repeat(30_000)}y`;
+    const started = performance.now();
+    const got = parseTasks(`- [ ] ${body}\n`);
+    // Linear: a few ms. The old regex took ~1 s here.
+    expect(performance.now() - started).toBeLessThan(500);
+    expect(got[0]?.text).toBe(body.slice(0, TEXT_MAX_CHARS));
+  });
 });

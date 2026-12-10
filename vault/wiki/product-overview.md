@@ -109,9 +109,11 @@ Above the captures, Home shows two cards:
 - **Tasks** — open task items from every note and journal entry, grouped
   Overdue / Today / Upcoming / No date (by due date, then path, then line);
   "Show completed" adds done items. Checking one flips its `[ ]` in the
-  source file only (never a look-alike, never a line that changed meanwhile —
-  that shows a notice and re-lists). Clicking a task opens its document. The
-  "Add a task" field appends `- [ ] <text>` to today's scratchpad; write
+  source file only (never a look-alike, never a line that changed meanwhile or
+  is now inside a code block — that shows a notice and re-lists). Clicking a
+  task opens its document. A group longer than 50 items has "Show all N". The
+  "Add a task" field appends `- [ ] <text>` to today's scratchpad (refused,
+  with a notice, while the scratchpad ends inside an open code block); write
   `@2026-12-01` or `📅 2026-12-01` in a task to give it a due date.
 
 The storage counts and sync status sit in a compact row under the greeting.

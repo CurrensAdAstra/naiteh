@@ -300,12 +300,14 @@ snapshot's files on every call, with its own lock (a listing never blocks
 - A task line is optional indentation, a list marker (`-`, `*`, `+`, or 1–9
   digits then `.`/`)`), whitespace, `[ ]`/`[x]`/`[X]`, whitespace, then text
   — the same marker set the viewer toggles (`lib/markdownTasks.ts`). Lines
-  inside ```` ``` ```` / `~~~` fences (up to 3 spaces of indent; closed by the
-  same character, at least as long) are skipped; an unclosed fence hides the
-  rest of the file. A backtick run followed by more backticks on the same line
+  inside ```` ``` ```` / `~~~` fences (any indent of spaces or tabs, so a
+  fence nested in a list item counts; closed by the same character, at least
+  as long) are skipped; an unclosed fence hides the rest of the file. A
+  backtick run followed by more backticks on the same line
   (```` ```npm i``` ````) is inline code, not a fence. Not handled: tasks in
   block quotes (`> - [ ] x`) are not listed, and code blocks indented 4+
-  spaces are not recognised as code. Only spaces and tabs are trimmed.
+  spaces are not recognised as code (but such a block whose line starts with
+  ```` ``` ```` opens a fence). Only spaces and tabs are trimmed.
 - `line` is 1-based over the whole file (front matter included); `text` is
   the trimmed rest of the line, cut to 300 chars (no ellipsis).
 - `due` is the first valid `@YYYY-MM-DD` or `📅 YYYY-MM-DD` in the text

@@ -17,14 +17,39 @@ export const TEXT_MAX_CHARS = 300;
 // `[^\n]` rather than `.` so U+2028/U+2029 and a stray `\r` count as text,
 // as they do for Rust's `str::lines`.
 const TASK_LINE = /^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+\[([ xX])\][ \t]+([^\n]*)$/;
-/** Only spaces and tabs are trimmed, on both sides of the IPC. */
-const trimBlank = (s: string) => s.replace(/^[ \t]+|[ \t]+$/g, "");
-const FENCE = /^ {0,3}(`{3,}|~{3,})([^\n]*)$/;
+const isBlank = (c: string) => c === " " || c === "\t";
+
+/**
+ * Only spaces and tabs are trimmed, on both sides of the IPC. A loop, not
+ * a `[ \t]+$` regex, which backtracks quadratically on long inner runs.
+ */
+function trimBlank(s: string): string {
+  let start = 0;
+  let end = s.length;
+  while (start < end && isBlank(s.charAt(start))) start += 1;
+  while (end > start && isBlank(s.charAt(end - 1))) end -= 1;
+  return s.slice(start, end);
+}
+
+/** Leading indent in columns (a tab counts as 4), like the Rust side. */
+function indentOf(line: string): number {
+  let cols = 0;
+  for (const c of line) {
+    if (c === " ") cols += 1;
+    else if (c === "\t") cols += 4;
+    else break;
+  }
+  return cols;
+}
+// Any indent, so a fence nested in a list item is seen (same as Rust).
+const FENCE = /^[ \t]*(`{3,}|~{3,})([^\n]*)$/;
 const DUE = /(?:@|📅[ \t]*)(\d{4}-\d{2}-\d{2})(?![\p{L}\p{N}])/gu;
 
 function validDate(s: string): boolean {
   const [y, m, d] = s.split("-").map(Number) as [number, number, number];
-  const date = new Date(Date.UTC(y, m - 1, d));
+  // setUTCFullYear, not Date.UTC: the latter maps years 0-99 to 1900-1999.
+  const date = new Date(0);
+  date.setUTCFullYear(y, m - 1, d);
   return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d;
 }
 
@@ -51,7 +76,7 @@ export function parseTaskLine(line: string): Omit<ParsedTask, "line"> | null {
 
 export function parseTasks(source: string): ParsedTask[] {
   const out: ParsedTask[] = [];
-  let fence: { ch: string; len: number } | null = null;
+  let fence: { ch: string; len: number; indent: number } | null = null;
   const lines = source.split("\n");
   // A trailing newline does not start another line.
   if (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
@@ -60,13 +85,15 @@ export function parseTasks(source: string): ParsedTask[] {
     const f = FENCE.exec(line);
     if (fence !== null) {
       const run = f?.[1];
-      if (run !== undefined && run[0] === fence.ch && run.length >= fence.len && trimBlank(f?.[2] ?? "") === "") fence = null;
+      // A closer may sit at most 3 columns deeper than its opener, so an
+      // indented "```" inside a top-level block is content.
+      if (run !== undefined && run[0] === fence.ch && run.length >= fence.len && indentOf(line) <= fence.indent + 3 && trimBlank(f?.[2] ?? "") === "") fence = null;
       return;
     }
     // A backtick fence's info string cannot contain a backtick, so
     // "```npm i```" is inline code, not a fence (CommonMark).
     if (f !== null && f[1] !== undefined && !(f[1][0] === "`" && (f[2] ?? "").includes("`"))) {
-      fence = { ch: f[1][0] ?? "`", len: f[1].length };
+      fence = { ch: f[1][0] ?? "`", len: f[1].length, indent: indentOf(line) };
       return;
     }
     const task = parseTaskLine(line);

@@ -351,4 +351,91 @@ describe("Home dashboard review fixes", { timeout: 15_000 }, () => {
     await act(async () => { await flushPendingSave(); });
     await waitFor(() => expect(tasksList).toHaveBeenCalledTimes(2));
   });
+
+  it("Codex R4: a group over the display limit can show every task", async () => {
+    taskList = list(...Array.from({ length: 51 }, (_, i) => task({ text: `chore ${i + 1}`, relPath: "notes/c.md", line: i + 1 })));
+    const user = userEvent.setup();
+    render(<AppShell />);
+    const panel = await tasksPanel();
+    await within(panel).findByRole("checkbox", { name: "chore 50" });
+    expect(within(panel).queryByRole("checkbox", { name: "chore 51" })).not.toBeInTheDocument();
+    await user.click(within(panel).getByRole("button", { name: "Show all 51" }));
+    expect(within(panel).getByRole("checkbox", { name: "chore 51" })).toBeInTheDocument();
+    await user.click(within(panel).getByRole("button", { name: "Show fewer" }));
+    expect(within(panel).queryByRole("checkbox", { name: "chore 51" })).not.toBeInTheDocument();
+  });
+
+  it("Codex R5: quick add keeps the text and explains when the scratchpad ends in a code block", async () => {
+    dailyContent = "Daily\n```\ncode";
+    const user = userEvent.setup();
+    render(<AppShell />);
+    await scratchpadReady();
+    const panel = await tasksPanel();
+    const input = within(panel).getByRole("textbox", { name: "Add a task" });
+    await user.type(input, "pay rent{Enter}");
+    expect(useEditorStore.getState().open?.content).toBe("Daily\n```\ncode");
+    expect(input).toHaveValue("pay rent");
+    expect(within(panel).getByRole("status")).toHaveTextContent(/code block/);
+    expect(within(panel).getByRole("status")).not.toHaveTextContent("```");
+  });
+
+  it("Codex R6: with a cut-off listing, prose saves re-list at most once", async () => {
+    // Prose is typed on the last line, after the task.
+    dailyContent = "- [ ] stretch\nDaily";
+    // The listing stopped before today's scratchpad, so its task is absent.
+    taskList = { items: [UNDATED], truncated: true };
+    render(<AppShell />);
+    await scratchpadReady();
+    await tasksPanel();
+    await waitFor(() => expect(tasksList).toHaveBeenCalledTimes(1));
+    for (const words of [" more", " prose"]) {
+      act(() => {
+        const view = useEditorStore.getState().view!;
+        view.dispatch({ changes: { from: view.state.doc.length, insert: words } });
+      });
+      await act(async () => { await flushPendingSave(); });
+      await new Promise((r) => setTimeout(r, 450));
+    }
+    expect(vi.mocked(tasksList).mock.calls.length).toBeLessThanOrEqual(2);
+  });
+
+  it("Codex fix-review R2: with a cut-off listing, prose lines inserted above a task do not re-list", async () => {
+    dailyContent = "Top\n- [ ] stretch";
+    taskList = { items: [UNDATED], truncated: true };
+    render(<AppShell />);
+    await scratchpadReady();
+    await tasksPanel();
+    await waitFor(() => expect(tasksList).toHaveBeenCalledTimes(1));
+    for (let i = 0; i < 3; i += 1) {
+      act(() => {
+        useEditorStore.getState().view!.dispatch({ changes: { from: 0, insert: "prose\n" } });
+      });
+      await act(async () => { await flushPendingSave(); });
+      await new Promise((r) => setTimeout(r, 400));
+    }
+    expect(vi.mocked(tasksList).mock.calls.length).toBeLessThanOrEqual(2);
+  });
+
+  it("Codex fix-review R3: after a failed re-list, the next save retries", async () => {
+    dailyContent = "Daily";
+    taskList = list(UNDATED);
+    render(<AppShell />);
+    await scratchpadReady();
+    await tasksPanel();
+    await waitFor(() => expect(tasksList).toHaveBeenCalledTimes(1));
+    vi.mocked(tasksList).mockRejectedValueOnce(new Error("busy"));
+    act(() => {
+      const view = useEditorStore.getState().view!;
+      view.dispatch({ changes: { from: view.state.doc.length, insert: "\n- [ ] new task" } });
+    });
+    await act(async () => { await flushPendingSave(); });
+    await waitFor(() => expect(tasksList).toHaveBeenCalledTimes(2));
+    // Prose only (the task line is unchanged), but the last listing failed,
+    // so the list is still stale and must be fetched again.
+    act(() => {
+      useEditorStore.getState().view!.dispatch({ changes: { from: 0, insert: "prose " } });
+    });
+    await act(async () => { await flushPendingSave(); });
+    await waitFor(() => expect(tasksList).toHaveBeenCalledTimes(3));
+  });
 });
