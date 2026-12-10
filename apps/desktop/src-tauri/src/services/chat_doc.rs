@@ -491,7 +491,7 @@ impl<'a> LinkResolver<'a> {
         if self.files.is_none() {
             let mut list: Vec<String> = Vec::new();
             for dir in [self.root.join("notes"), self.root.to_path_buf()] {
-                for f in notes::collect_md_files(&dir).unwrap_or_default() {
+                for f in notes::collect_vault_md_files(self.root, &dir).unwrap_or_default() {
                     if let Some(rel) = rel_of(self.root, &f) {
                         if !is_hidden_rel(&rel) && !list.contains(&rel) {
                             list.push(rel);

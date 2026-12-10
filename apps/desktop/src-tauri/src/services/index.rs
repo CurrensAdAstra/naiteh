@@ -496,8 +496,11 @@ fn index_from_content(vault_root: &Path, path: &Path, content: &str) -> Option<I
 }
 
 fn collect_taggable_files(vault_root: &Path) -> Result<Vec<PathBuf>, AppError> {
-    let mut files = notes::collect_md_files(&vault_root.join("notes"))?;
-    files.extend(notes::collect_md_files(&vault_root.join("journal"))?);
+    let mut files = notes::collect_vault_md_files(vault_root, &vault_root.join("notes"))?;
+    files.extend(notes::collect_vault_md_files(
+        vault_root,
+        &vault_root.join("journal"),
+    )?);
     Ok(files)
 }
 
@@ -734,6 +737,34 @@ mod tests {
             .find(|d| d.meta.rel_path == "notes/b.md")
             .unwrap();
         assert_eq!(b.meta.tags, vec!["xyzw"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_notes_folder_outside_the_vault_is_not_indexed() {
+        let v = tempdir().unwrap();
+        let outside = tempdir().unwrap();
+        fsx::atomic_write(&outside.path().join("x.md"), b"- [ ] secret").unwrap();
+        std::os::unix::fs::symlink(outside.path(), v.path().join("notes")).unwrap();
+        fsx::atomic_write(&v.path().join("journal/2026/05/2026-05-09.md"), b"day").unwrap();
+        let snap = TagIndex::default().get_or_build(v.path()).unwrap();
+        let rels: Vec<_> = snap
+            .notes
+            .iter()
+            .map(|d| d.meta.rel_path.as_str())
+            .collect();
+        assert_eq!(rels, vec!["journal/2026/05/2026-05-09.md"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_notes_folder_inside_the_vault_is_indexed() {
+        let v = tempdir().unwrap();
+        fsx::atomic_write(&v.path().join("real-notes/x.md"), b"x").unwrap();
+        std::os::unix::fs::symlink(v.path().join("real-notes"), v.path().join("notes")).unwrap();
+        let snap = TagIndex::default().get_or_build(v.path()).unwrap();
+        assert_eq!(snap.notes.len(), 1);
+        assert_eq!(snap.notes[0].meta.rel_path, "notes/x.md");
     }
 
     #[test]
