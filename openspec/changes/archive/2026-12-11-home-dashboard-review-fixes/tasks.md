@@ -25,6 +25,7 @@ Roles: Lead Architect=Claude Code (main session) · Developer=Claude Code (main 
 - [x] 2.5 Per-file saved signature and memoised live signature (design §5)
 - [x] 2.6 `validDate` with `setUTCFullYear` (design §6)
 - [x] 2.7 Codex review of this change (reviews/code-codex.md): R1 closer indent ≤ opener + 3 (Rust + TS tests), R2 line-free signature for omitted files, R3 clear on failed listing, R4 linear trim + single parse in `tryAddTask`, R5 notice wording — each with a test seen failing first
+- [x] 2.8 Codex re-review (reviews/code-codex-rereview.md): R1 closer limit for indented top-level openers, R6 listing supersedes saved signatures — tests seen failing first
 
 ## 3. Verify and docs
 

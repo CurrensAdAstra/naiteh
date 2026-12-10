@@ -87,6 +87,13 @@ export function useHomeDashboard(today: string) {
           const list = await tasksList();
           if (!alive.current) return;
           tasksRef.current = list;
+          // The listing is now the truth for every file it covers; keep
+          // saved signatures only for files a cut-off listing left out.
+          if (!list.truncated) savedSig.current.clear();
+          else {
+            const listed = new Set(list.items.map((t) => t.relPath));
+            for (const rel of [...savedSig.current.keys()]) if (listed.has(rel)) savedSig.current.delete(rel);
+          }
           setTasks(list);
           setTasksError(null);
         } catch (e) {

@@ -30,9 +30,11 @@ pub fn parse_tasks(text: &str) -> Vec<ParsedTask> {
         let line = raw.strip_suffix('\r').unwrap_or(raw);
         if let Some((ch, len, open_indent)) = fence {
             if let Some((c, n, rest, indent)) = fence_marker(line) {
-                // A closer may sit at most 3 columns deeper than its opener,
-                // so an indented "```" inside a top-level block is content.
-                if c == ch && n >= len && indent <= open_indent + 3 && blank_trim(rest).is_empty() {
+                if c == ch
+                    && n >= len
+                    && indent <= closer_limit(open_indent)
+                    && blank_trim(rest).is_empty()
+                {
                     fence = None;
                 }
             }
@@ -69,6 +71,19 @@ fn blank_trim(s: &str) -> &str {
 /// tildes. Any indent (not CommonMark's 0–3) so a fence nested in a list
 /// item is seen; the cost is that an indented code block starting with
 /// ```` ``` ```` also opens one.
+/// Deepest indent (columns) a closer may have. An opener indented 0–3 is
+/// top-level, so its closer is too (0–3, so an indented "```" inside the
+/// block is content). A deeper opener sits in a list item whose column we
+/// don't track: allow 3 columns past the opener. Same rule in
+/// `features/home/taskParse.ts`.
+fn closer_limit(open_indent: usize) -> usize {
+    if open_indent <= 3 {
+        3
+    } else {
+        open_indent + 3
+    }
+}
+
 /// Returns `(char, run length, rest, indent columns)`; a tab counts as 4.
 fn fence_marker(line: &str) -> Option<(char, usize, &str, usize)> {
     let rest = line.trim_start_matches([' ', '\t']);
@@ -328,6 +343,12 @@ mod tests {
     #[test]
     fn deeper_indented_marker_does_not_close_a_top_level_fence() {
         let src = "```\n    ```\n- [ ] sample\n```\n- [ ] real\n";
+        assert_eq!(parse_tasks(src), vec![task(5, "real", false, None)]);
+    }
+
+    #[test]
+    fn top_level_closer_stays_within_three_columns_even_after_an_indented_opener() {
+        let src = " ```\n    ```\n- [ ] sample\n```\n- [ ] real\n";
         assert_eq!(parse_tasks(src), vec![task(5, "real", false, None)]);
     }
 

@@ -8,9 +8,11 @@ tabs. Consequence: a 4-space indented code block whose line starts with
 documented limit (tasks inside them are listed); list-nested fences are far
 more common in notes.
 
-A closing marker must be at most 3 columns deeper than its opener (tab = 4
-columns), so an indented ```` ``` ```` inside a top-level block is content
-(fix-review R1).
+A closing marker may be indented at most `closer_limit(opener)` columns (tab
+= 4): 3 when the opener is indented 0–3 (a top-level block), otherwise the
+opener's indent + 3 (a block nested in a list item, whose column is not
+tracked). So an indented ```` ``` ```` inside a top-level block is content
+(fix-review R1, re-review R1).
 
 ## 2. Toggle check (R2)
 
@@ -51,6 +53,9 @@ inner whitespace runs (fix-review R4).
 - Store the new signature; re-list when it differs.
 - A failed listing clears `savedSig`, so the next save compares against the
   (stale) listing and retries (fix-review R3).
+- A successful listing drops `savedSig` for every file it covers (all files
+  when not truncated), so the next save compares against the newest listing,
+  not an older save (re-review R6).
 
 `liveSignature` memoises the last `(content, signature)` pair so selector
 re-runs on unrelated store changes cost a string compare.

@@ -29,6 +29,7 @@ import { useCalendarStore } from "../../../state/calendarStore";
 import { useEditorStore } from "../../../state/editorStore";
 import { useSyncStore } from "../../../state/syncStore";
 import { useUIStore } from "../../../state/uiStore";
+import { notifyVaultContentChanged } from "../../../state/vaultContentStore";
 import { useVaultStore } from "../../../state/vaultStore";
 import { todayLocal } from "../../calendar/dateUtils";
 import { addDays } from "../../calendar/eventUtils";
@@ -437,5 +438,28 @@ describe("Home dashboard review fixes", { timeout: 15_000 }, () => {
     });
     await act(async () => { await flushPendingSave(); });
     await waitFor(() => expect(tasksList).toHaveBeenCalledTimes(3));
+  });
+
+  it("Codex re-review R6: a save compared with a newer listing re-lists, not with an older save", async () => {
+    dailyContent = "x\n- [ ] stretch";
+    taskList = list(task({ text: "stretch", relPath: JOURNAL_REL, title: TODAY, line: 2 }));
+    render(<AppShell />);
+    await scratchpadReady();
+    await tasksPanel();
+    await waitFor(() => expect(tasksList).toHaveBeenCalledTimes(1));
+    const prose = async (insert: string) => {
+      act(() => { useEditorStore.getState().view!.dispatch({ changes: { from: 0, insert } }); });
+      await act(async () => { await flushPendingSave(); });
+      await new Promise((r) => setTimeout(r, 400));
+    };
+    await prose("a");
+    expect(tasksList).toHaveBeenCalledTimes(1);
+    // Elsewhere the file was changed (disk now says done) and Home re-listed.
+    taskList = list(task({ text: "stretch", relPath: JOURNAL_REL, title: TODAY, line: 2, done: true }));
+    act(() => { notifyVaultContentChanged(); });
+    await waitFor(() => expect(tasksList).toHaveBeenCalledTimes(2));
+    // The editor still says [ ]: this save differs from the new listing.
+    await prose("b");
+    expect(tasksList).toHaveBeenCalledTimes(3);
   });
 });

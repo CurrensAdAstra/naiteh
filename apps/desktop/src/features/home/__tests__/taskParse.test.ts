@@ -64,4 +64,9 @@ describe("parseTasks (frontend twin of services/tasks.rs)", () => {
     expect(performance.now() - started).toBeLessThan(500);
     expect(got[0]?.text).toBe(body.slice(0, TEXT_MAX_CHARS));
   });
+
+  it("keeps a top-level closer within 3 columns, even when the opener is indented (Codex re-review R1)", () => {
+    const src = " ```\n    ```\n- [ ] sample\n```\n- [ ] real\n";
+    expect(parseTasks(src).map((t) => [t.line, t.text])).toEqual([[5, "real"]]);
+  });
 });

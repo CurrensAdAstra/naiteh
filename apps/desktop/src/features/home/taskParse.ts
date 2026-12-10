@@ -31,6 +31,16 @@ function trimBlank(s: string): string {
   return s.slice(start, end);
 }
 
+/**
+ * Deepest indent a closer may have. An opener indented 0–3 is top-level,
+ * so its closer is too (an indented "```" inside the block is content); a
+ * deeper opener sits in a list item: allow 3 columns past it. Same rule as
+ * `closer_limit` in services/tasks.rs.
+ */
+function closerLimit(openIndent: number): number {
+  return openIndent <= 3 ? 3 : openIndent + 3;
+}
+
 /** Leading indent in columns (a tab counts as 4), like the Rust side. */
 function indentOf(line: string): number {
   let cols = 0;
@@ -85,9 +95,7 @@ export function parseTasks(source: string): ParsedTask[] {
     const f = FENCE.exec(line);
     if (fence !== null) {
       const run = f?.[1];
-      // A closer may sit at most 3 columns deeper than its opener, so an
-      // indented "```" inside a top-level block is content.
-      if (run !== undefined && run[0] === fence.ch && run.length >= fence.len && indentOf(line) <= fence.indent + 3 && trimBlank(f?.[2] ?? "") === "") fence = null;
+      if (run !== undefined && run[0] === fence.ch && run.length >= fence.len && indentOf(line) <= closerLimit(fence.indent) && trimBlank(f?.[2] ?? "") === "") fence = null;
       return;
     }
     // A backtick fence's info string cannot contain a backtick, so
