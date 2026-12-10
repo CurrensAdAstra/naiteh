@@ -315,6 +315,7 @@ cache younger than 10 minutes is reused by `calendar_events`. Only the
   "id": "9c1e04d2a7b3f5e6", "kind": "sftp", "name": "NAS", "enabled": true,
   "autoBackup": true, "intervalMinutes": 30,
   "lastBackupAt": 1791000000, "lastError": null, "lastAttemptAt": 1791000000,
+  "lastSkipped": 0,
   "sftp": { "host": "nas.example", "port": 22, "username": "me",
             "authMethod": "password", "keyPath": null,
             "passwordRef": "v1-0123456789abcdef0123456789abcdef",
@@ -328,7 +329,9 @@ storage, referenced by `passwordRef` / `passphraseRef`; legacy `password` /
 `passphrase` values remain only until safe migration succeeds. Neither secrets
 nor references cross IPC: the `BackupTarget` view has `hasPassword` /
 `hasPassphrase` instead (`lastAttemptAt` is backend-only too). These booleans
-describe configured credentials, not store availability. A private key file
+describe configured credentials, not store availability. `lastSkipped` is
+how many items the last successful run could not read (missing = 0); a
+failed run leaves it unchanged. A private key file
 stays wherever `keyPath` points; the file itself is not moved into the store. See
 [IPC API](ipc-api.md#backup-targets).
 

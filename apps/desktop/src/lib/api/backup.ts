@@ -38,6 +38,8 @@ export interface BackupTarget {
   intervalMinutes: number;
   lastBackupAt: number | null;
   lastError: string | null;
+  /** Items the last successful run could not read (0 = complete). */
+  lastSkipped: number;
   drive?: DriveTargetConfig;
   sftp?: SftpTargetConfig;
 }

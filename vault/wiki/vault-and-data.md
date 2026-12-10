@@ -68,8 +68,11 @@ and are copied. The manifest records
 which vault it mirrors; a run from a different vault is refused. Runs are
 manual or automatic (per target `autoBackup`, every `intervalMinutes` ≥ 5,
 only while app access is unlocked and when the vault changed since the last
-run or that run failed). Failures, including unavailable OS credential storage,
-retry after the interval without requiring another edit.
+run, that run failed, or it skipped unreadable items). Failures, including
+unavailable OS credential storage, and runs with skipped items retry after the
+interval without requiring another edit. The skipped count of the last
+successful run is stored on the target (`lastSkipped`) and shown in Backup
+settings until a run reads everything.
 
 **Compare** lists, per file, the local vault, each Drive copy (hashed from the
 real files) and each SFTP copy (from its manifest, or downloaded and hashed in

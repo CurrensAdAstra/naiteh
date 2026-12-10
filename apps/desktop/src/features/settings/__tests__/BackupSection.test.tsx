@@ -52,6 +52,7 @@ const drive: BackupTarget = {
   intervalMinutes: 60,
   lastBackupAt: null,
   lastError: null,
+  lastSkipped: 0,
   drive: { folder: "G:\\My Drive" },
 };
 
@@ -64,6 +65,7 @@ const sftp: BackupTarget = {
   intervalMinutes: 30,
   lastBackupAt: 1_700_000_000_000,
   lastError: "Network error — timed out",
+  lastSkipped: 0,
   sftp: {
     host: "nas.local",
     port: 2222,
@@ -391,6 +393,14 @@ describe("BackupSection", () => {
     expect(row).toHaveTextContent("2 uploaded, 0 moved to trash, 5 unchanged");
     expect(row).not.toHaveTextContent(/skipped/);
     expect(screen.getByTestId("backup-summary")).not.toHaveTextContent(/skipped/);
+  });
+
+  it("shows the stored skipped count from the last run, even after a restart", async () => {
+    mockList([drive, { ...sftp, lastError: null, lastSkipped: 3 }]);
+    render(<BackupSection />);
+    const status = await screen.findByTestId("backup-status-s1");
+    expect(status).toHaveTextContent("3 skipped (unreadable) on last run");
+    expect(screen.getByTestId("backup-status-d1")).not.toHaveTextContent(/skipped/);
   });
 
   it("Compare copies closes settings and opens the compare view", async () => {
