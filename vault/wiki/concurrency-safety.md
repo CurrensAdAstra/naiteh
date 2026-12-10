@@ -37,7 +37,14 @@ pinned: false
   `invalidate` bumps, and a rebuild installs its snapshot only if the
   generation it started from is still current. Otherwise it rescans (up to 3
   attempts) and, if writes keep racing, serves its last scan uncached — a stale
-  snapshot is never cached. `notes_list` (for `notes/` and `journal/`) reads
+  snapshot is never cached. Rebuilds are **single-flight** per vault: a reader
+  that misses while a build runs waits for it and uses its snapshot (unless
+  a write invalidated that build too; then it rescans, cheaply). They are
+  also **incremental**: each vault keeps the previous build's parsed document
+  per file, keyed by full-precision mtime + size, so a rebuild still walks
+  and stats every file but reads and parses only new or changed ones; a
+  failed read is retried next time (same
+  blind spot as the content cache below). `notes_list` (for `notes/` and `journal/`) reads
   the same snapshot. `search_text`'s in-memory content cache needs no
   invalidation: entries are keyed by file mtime + size and re-read when
   either changes (a same-size rewrite within the filesystem's mtime

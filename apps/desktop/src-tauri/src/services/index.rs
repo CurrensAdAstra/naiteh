@@ -142,6 +142,35 @@ struct Slot {
     /// Bumped by every `invalidate`.
     generation: u64,
     snapshot: Option<Arc<TagSnapshot>>,
+    /// Single-flight lock for this vault's builds. It also owns the
+    /// per-file cache those builds reuse, so a rebuild after a write
+    /// re-reads only new or changed files.
+    builder: Arc<StdMutex<DocCache>>,
+}
+
+/// Where each file of one vault sits in the previous incremental build,
+/// keyed by absolute path and validated by full-precision mtime + size.
+/// The documents themselves live only in that build's snapshot (`prev`,
+/// the same `Arc` the slot serves), so the cache adds no second copy.
+#[derive(Default)]
+pub(crate) struct DocCache {
+    entries: HashMap<PathBuf, CachedDoc>,
+    /// The snapshot `entries` index into.
+    prev: Option<Arc<TagSnapshot>>,
+    /// Set by [`build_incremental`]: the snapshot just returned is the one
+    /// `entries` now describe, so it must become `prev`.
+    staged: bool,
+    /// Files read by builds (tests check that unchanged files aren't).
+    reads: u64,
+}
+
+#[derive(Clone, Copy)]
+struct CachedDoc {
+    modified: Option<SystemTime>,
+    size: u64,
+    /// Position in `prev.notes`; `None`: the file's meta could not be
+    /// built, and it is not re-read until it changes.
+    at: Option<usize>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -240,30 +269,61 @@ impl TagIndex {
     /// The returned `Arc` lets callers iterate without holding the
     /// outer map lock.
     pub fn get_or_build(&self, vault_root: &Path) -> Result<Arc<TagSnapshot>, AppError> {
-        self.get_or_build_with(vault_root, build)
+        self.get_or_build_cached(vault_root, build_incremental)
     }
 
     /// `get_or_build` with an injectable builder so tests can simulate a
-    /// write racing the scan.
+    /// write racing the scan. The builder does not see the per-file cache.
+    #[cfg(test)]
     fn get_or_build_with(
         &self,
         vault_root: &Path,
         mut build_fn: impl FnMut(&Path) -> Result<TagSnapshot, AppError>,
     ) -> Result<Arc<TagSnapshot>, AppError> {
+        self.get_or_build_cached(vault_root, |root, _| build_fn(root))
+    }
+
+    /// Single-flight, generation-checked build. A reader that misses
+    /// waits for a build already running for this vault, then uses its
+    /// snapshot instead of scanning again.
+    ///
+    /// Lock order: the map lock is never held while waiting for (or
+    /// holding) a builder lock across a build.
+    fn get_or_build_cached(
+        &self,
+        vault_root: &Path,
+        mut build_fn: impl FnMut(&Path, &mut DocCache) -> Result<TagSnapshot, AppError>,
+    ) -> Result<Arc<TagSnapshot>, AppError> {
         let key = canonical_or_owned(vault_root);
         let mut last_build: Option<Arc<TagSnapshot>> = None;
         for _ in 0..MAX_BUILD_ATTEMPTS {
+            let builder = {
+                let mut map = self.lock_map();
+                let slot = map.entry(key.clone()).or_default();
+                if let Some(snap) = &slot.snapshot {
+                    return Ok(snap.clone());
+                }
+                slot.builder.clone()
+            };
+            // Waits here while another reader builds this vault.
+            let mut docs = builder.lock().unwrap_or_else(|p| p.into_inner());
             let started_at = {
                 let mut map = self.lock_map();
                 let slot = map.entry(key.clone()).or_default();
                 if let Some(snap) = &slot.snapshot {
+                    // The build we waited for installed a current one.
                     return Ok(snap.clone());
                 }
                 slot.generation
             };
             // Build outside the map lock — file IO is slow and we don't
             // want to block other vaults' reads.
-            let snap = Arc::new(build_fn(vault_root)?);
+            let snap = Arc::new(build_fn(vault_root, &mut docs)?);
+            if std::mem::take(&mut docs.staged) {
+                // Adopt even if a racing write keeps it from being
+                // installed: `entries` already point into it.
+                docs.prev = Some(snap.clone());
+            }
             let mut map = self.lock_map();
             let slot = map.entry(key.clone()).or_default();
             if slot.generation == started_at {
@@ -321,6 +381,15 @@ impl TagIndex {
         f(&mut cache)
     }
 
+    /// Files read by builds of `vault_root` so far (tests).
+    #[cfg(test)]
+    fn doc_reads(&self, vault_root: &Path) -> u64 {
+        let key = canonical_or_owned(vault_root);
+        let builder = self.lock_map().entry(key).or_default().builder.clone();
+        let reads = builder.lock().unwrap_or_else(|p| p.into_inner()).reads;
+        reads
+    }
+
     fn lock_map(&self) -> std::sync::MutexGuard<'_, HashMap<PathBuf, Slot>> {
         // A panic while holding this lock can only leave a slot
         // half-updated in a way that is still valid (worst case a
@@ -329,30 +398,101 @@ impl TagIndex {
     }
 }
 
+/// Full build: every taggable file read and parsed. Reference for
+/// [`build_incremental`] and the injectable test builder.
+#[cfg(test)]
 fn build(vault_root: &Path) -> Result<TagSnapshot, AppError> {
-    let mut notes_out: Vec<IndexedDoc> = Vec::new();
-    for path in collect_taggable_files(vault_root)? {
-        // One read per file; reused for both the meta and the snippet.
-        let content = std::fs::read_to_string(&path).unwrap_or_default();
-        if let Ok(meta) = notes::note_meta_from_content(vault_root, &path, &content) {
-            let (fm, body) = notes::parse_front_matter(&content);
-            let snippet = notes::make_snippet(body);
-            let doc_kind = if is_clip(&fm) {
-                DocKind::Clip
-            } else {
-                DocKind::Note
-            };
-            notes_out.push(IndexedDoc {
-                meta,
-                snippet,
-                created: fm.created.as_deref().and_then(parse_created),
-                doc_kind,
-                source_host: fm.source_url.as_deref().and_then(url_host),
-                event_id: fm.event_id,
+    Ok(TagSnapshot {
+        notes: collect_taggable_files(vault_root)?
+            .iter()
+            .filter_map(|path| index_file(vault_root, path))
+            .collect(),
+    })
+}
+
+/// [`build`] that reuses `docs` for files whose mtime and size are
+/// unchanged, reads the rest, and forgets files that are gone. Produces
+/// the same snapshot as a full build.
+fn build_incremental(vault_root: &Path, docs: &mut DocCache) -> Result<TagSnapshot, AppError> {
+    let files = collect_taggable_files(vault_root)?;
+    let prev = docs.prev.clone();
+    let mut next: HashMap<PathBuf, CachedDoc> = HashMap::with_capacity(files.len());
+    let mut notes_out: Vec<IndexedDoc> = Vec::with_capacity(files.len());
+    for path in files {
+        let (modified, size) = match std::fs::metadata(&path) {
+            Ok(m) => (m.modified().ok(), m.len()),
+            // Vanished since the walk: like a full build, skip it.
+            Err(_) => continue,
+        };
+        let hit = docs
+            .entries
+            .get(&path)
+            .filter(|c| c.modified.is_some() && c.modified == modified && c.size == size)
+            .and_then(|c| match c.at {
+                None => Some(None),
+                Some(i) => prev
+                    .as_ref()
+                    .and_then(|p| p.notes.get(i))
+                    .map(|d| Some(d.clone())),
             });
+        let (doc, cacheable) = match hit {
+            Some(doc) => (doc, true),
+            None => {
+                docs.reads += 1;
+                let (doc, read_ok) = index_file_checked(vault_root, &path);
+                // Cache only a clean read of the file the key describes: a
+                // failed read (indexed as empty, like a full build) or one
+                // that raced a change must be retried next build.
+                let unchanged = std::fs::metadata(&path)
+                    .is_ok_and(|m| m.modified().ok() == modified && m.len() == size);
+                (doc, read_ok && unchanged)
+            }
+        };
+        let at = doc.as_ref().map(|_| notes_out.len());
+        if cacheable {
+            next.insert(path, CachedDoc { modified, size, at });
         }
+        notes_out.extend(doc);
     }
+    docs.entries = next;
+    docs.staged = true;
     Ok(TagSnapshot { notes: notes_out })
+}
+
+/// One file's index entry (one read, reused for meta and snippet), or
+/// `None` when its meta can't be built.
+#[cfg(test)]
+fn index_file(vault_root: &Path, path: &Path) -> Option<IndexedDoc> {
+    index_file_checked(vault_root, path).0
+}
+
+/// [`index_file`] plus whether the read succeeded (a failed read is
+/// indexed as empty content, as before).
+fn index_file_checked(vault_root: &Path, path: &Path) -> (Option<IndexedDoc>, bool) {
+    let (content, read_ok) = match std::fs::read_to_string(path) {
+        Ok(c) => (c, true),
+        Err(_) => (String::new(), false),
+    };
+    (index_from_content(vault_root, path, &content), read_ok)
+}
+
+fn index_from_content(vault_root: &Path, path: &Path, content: &str) -> Option<IndexedDoc> {
+    let meta = notes::note_meta_from_content(vault_root, path, content).ok()?;
+    let (fm, body) = notes::parse_front_matter(content);
+    let snippet = notes::make_snippet(body);
+    let doc_kind = if is_clip(&fm) {
+        DocKind::Clip
+    } else {
+        DocKind::Note
+    };
+    Some(IndexedDoc {
+        meta,
+        snippet,
+        created: fm.created.as_deref().and_then(parse_created),
+        doc_kind,
+        source_host: fm.source_url.as_deref().and_then(url_host),
+        event_id: fm.event_id,
+    })
 }
 
 fn collect_taggable_files(vault_root: &Path) -> Result<Vec<PathBuf>, AppError> {
@@ -479,6 +619,121 @@ mod tests {
         // Nothing was cached, so the next read rebuilds.
         let next = idx.get_or_build(v.path()).unwrap();
         assert!(!Arc::ptr_eq(&snap, &next));
+    }
+
+    #[test]
+    fn rebuild_rereads_only_new_or_changed_files() {
+        let v = vault_with_tags();
+        let idx = TagIndex::default();
+        assert_eq!(idx.get_or_build(v.path()).unwrap().notes.len(), 3);
+        assert_eq!(idx.doc_reads(v.path()), 3);
+
+        // Nothing changed: an invalidated rebuild reads no file.
+        idx.invalidate(v.path());
+        assert_eq!(idx.get_or_build(v.path()).unwrap().notes.len(), 3);
+        assert_eq!(idx.doc_reads(v.path()), 3);
+
+        // `a` gets new tags (and a new size), `b` is deleted.
+        fsx::atomic_write(
+            &v.path().join("notes/a.md"),
+            b"---\ntags: [changed, tags, here]\n---\nnew body",
+        )
+        .unwrap();
+        std::fs::remove_file(v.path().join("notes/b.md")).unwrap();
+        idx.invalidate(v.path());
+        let snap = idx.get_or_build(v.path()).unwrap();
+        assert_eq!(idx.doc_reads(v.path()), 4, "only a.md is re-read");
+        let mut rels: Vec<_> = snap.notes.iter().map(|d| d.meta.rel_path.clone()).collect();
+        rels.sort();
+        assert_eq!(rels, vec!["journal/2026/05/2026-05-09.md", "notes/a.md"]);
+        let a = snap
+            .notes
+            .iter()
+            .find(|d| d.meta.rel_path == "notes/a.md")
+            .unwrap();
+        assert_eq!(a.meta.tags, vec!["changed", "tags", "here"]);
+        assert_eq!(
+            a.snippet,
+            build(v.path())
+                .unwrap()
+                .notes
+                .iter()
+                .find(|d| d.meta.rel_path == "notes/a.md")
+                .unwrap()
+                .snippet
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_read_is_not_cached() {
+        use std::os::unix::fs::PermissionsExt;
+        let v = vault_with_tags();
+        let a = v.path().join("notes/a.md");
+        std::fs::set_permissions(&a, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::read(&a).is_ok() {
+            return; // running as root: permissions are not enforced
+        }
+        let idx = TagIndex::default();
+        idx.get_or_build(v.path()).unwrap();
+        // Readable again; chmod keeps mtime and size.
+        std::fs::set_permissions(&a, std::fs::Permissions::from_mode(0o644)).unwrap();
+        idx.invalidate(v.path());
+        let snap = idx.get_or_build(v.path()).unwrap();
+        let doc = snap
+            .notes
+            .iter()
+            .find(|d| d.meta.rel_path == "notes/a.md")
+            .unwrap();
+        assert_eq!(doc.meta.tags, vec!["work", "idea"]);
+    }
+
+    #[test]
+    fn concurrent_misses_share_one_build() {
+        let v = vault_with_tags();
+        let idx = TagIndex::default();
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let barrier = Arc::new(std::sync::Barrier::new(4));
+        let handles: Vec<_> = (0..4)
+            .map(|_| {
+                let (idx, calls, barrier) = (idx.clone(), calls.clone(), barrier.clone());
+                let root = v.path().to_path_buf();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    idx.get_or_build_with(&root, |r| {
+                        calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                        build(r)
+                    })
+                    .unwrap()
+                })
+            })
+            .collect();
+        let snaps: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(snaps.windows(2).all(|w| Arc::ptr_eq(&w[0], &w[1])));
+    }
+
+    #[test]
+    fn deleting_and_recreating_with_same_size_is_reread() {
+        // Same size, different content and a later mtime: must be seen.
+        let v = vault_with_tags();
+        let idx = TagIndex::default();
+        idx.get_or_build(v.path()).unwrap();
+        let path = v.path().join("notes/b.md");
+        let old = std::fs::metadata(&path).unwrap().modified().unwrap();
+        fsx::atomic_write(&path, b"---\ntags: [xyzw]\n---\nbody").unwrap();
+        let f = std::fs::File::options().write(true).open(&path).unwrap();
+        f.set_modified(old + std::time::Duration::from_secs(2))
+            .unwrap();
+        idx.invalidate(v.path());
+        let snap = idx.get_or_build(v.path()).unwrap();
+        let b = snap
+            .notes
+            .iter()
+            .find(|d| d.meta.rel_path == "notes/b.md")
+            .unwrap();
+        assert_eq!(b.meta.tags, vec!["xyzw"]);
     }
 
     #[test]
