@@ -6,15 +6,19 @@ vi.mock("../../../lib/api/notes", () => ({ notesList: vi.fn(), notesRead: vi.fn(
 vi.mock("../../../lib/api/journal", () => ({ journalOpen: vi.fn(), journalSave: vi.fn(), quickCreate: vi.fn() }));
 vi.mock("../../../lib/api/workspace", () => ({ workspaceGet: vi.fn(), workspaceSetLastOpened: vi.fn() }));
 vi.mock("../../../lib/api/sync", () => ({ syncStatus: vi.fn() }));
+vi.mock("../../../lib/api/tasks", () => ({ tasksList: vi.fn() }));
+vi.mock("../../../lib/api/calendar", () => ({ calendarEvents: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 vi.mock("../../../shell/PanelRouter", () => ({
   PanelRouter: ({ mode }: { mode: string }) => <div data-testid={`list-panel-${mode}`} />,
 }));
 
 import { listen } from "@tauri-apps/api/event";
+import { calendarEvents } from "../../../lib/api/calendar";
 import { journalOpen, journalSave, quickCreate } from "../../../lib/api/journal";
 import { notesList, notesRead, notesWrite } from "../../../lib/api/notes";
 import { syncStatus } from "../../../lib/api/sync";
+import { tasksList } from "../../../lib/api/tasks";
 import { workspaceGet, workspaceSetLastOpened } from "../../../lib/api/workspace";
 import type { JournalOpenResult, NoteMeta, WorkspaceState } from "../../../lib/types";
 import { AppShell } from "../../../shell/AppShell";
@@ -84,6 +88,8 @@ beforeEach(() => {
   vi.mocked(workspaceGet).mockResolvedValue({ lastOpened: { kind: "Note", relPath: NOTE.relPath } });
   vi.mocked(workspaceSetLastOpened).mockResolvedValue({ lastOpened: null });
   vi.mocked(syncStatus).mockResolvedValue({ remoteUrl: null, branch: "main", ahead: 0, behind: 0, dirty: false, lastSync: null, mergePending: false });
+  vi.mocked(tasksList).mockResolvedValue({ items: [], truncated: false });
+  vi.mocked(calendarEvents).mockResolvedValue([]);
 });
 
 afterEach(() => {

@@ -10,7 +10,8 @@ pinned: false
 
 **naiteh** is a desktop note-taking app focused on:
 
-1. **Home, quick capture + activity overview** — the app opens on Home, with
+1. **Home, daily dashboard + quick capture** — the app opens on Home, with
+   a 7-day agenda (calendar events + tasks due), the vault's open tasks,
    live note/journal counts, their combined Markdown size (excluding attachments),
    sync status, a searchable capture list from `notes/_inbox/`, and an autosaving
    scratchpad backed by today's local-date journal entry. The separate Journal
@@ -97,6 +98,23 @@ advance the local date, using the normal save/copy workflow for the previous
 day's edits. An empty journal file is not created until its content changes.
 Failed or interrupted scratchpad reads offer a retry. Opening a capture leaves
 Home for Notes; opening a different journal date leaves Home for Calendar.
+
+Above the captures, Home shows two cards:
+
+- **Agenda** — today and the next 6 days: subscribed calendar events (all-day
+  first, then by start time; cancelled ones hidden) followed by open tasks due
+  that day. Today always appears ("Nothing scheduled" when empty); later days
+  only when they have something. Clicking an event opens Calendar on that day.
+  A calendar failure shows "Calendar unavailable" and keeps listing tasks.
+- **Tasks** — open task items from every note and journal entry, grouped
+  Overdue / Today / Upcoming / No date (by due date, then path, then line);
+  "Show completed" adds done items. Checking one flips its `[ ]` in the
+  source file only (never a look-alike, never a line that changed meanwhile —
+  that shows a notice and re-lists). Clicking a task opens its document. The
+  "Add a task" field appends `- [ ] <text>` to today's scratchpad; write
+  `@2026-12-01` or `📅 2026-12-01` in a task to give it a due date.
+
+The storage counts and sync status sit in a compact row under the greeting.
 
 ## Security Boundary
 

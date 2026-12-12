@@ -22,6 +22,7 @@ pub mod notes;
 pub mod own_changes;
 pub mod session;
 pub mod sync_state;
+pub mod tasks;
 pub mod timeline;
 pub mod vault_lock;
 pub mod vault_path;

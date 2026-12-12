@@ -20,7 +20,12 @@ import { useSyncStore } from "../../state/syncStore";
 import { useUIStore } from "../../state/uiStore";
 import { notifyVaultContentChanged, useVaultContentStore } from "../../state/vaultContentStore";
 import { useVaultStore } from "../../state/vaultStore";
+import { todayLocal } from "../calendar/dateUtils";
+import { formatLongDate } from "../calendar/eventUtils";
 import { formatRelative } from "../journal/formatRelative";
+import { AgendaCard } from "./AgendaCard";
+import { TasksCard } from "./TasksCard";
+import { useHomeDashboard } from "./useHomeDashboard";
 import styles from "./HomePage.module.css";
 
 interface Inventory {
@@ -42,8 +47,43 @@ function formatBytes(bytes: number): string {
   return `${value.toLocaleString(undefined, { maximumFractionDigits: 1 })} ${units[unit]}`;
 }
 
+function greeting(hour: number): string {
+  if (hour < 5) return "Working late";
+  if (hour < 12) return "Good morning";
+  if (hour < 18) return "Good afternoon";
+  return "Good evening";
+}
+
+/**
+ * Local date that follows midnight and wake-from-sleep (window focus),
+ * on the same schedule as the scratchpad (`useHomeScratchpad`), so the
+ * task groups and quick add switch days together with the editor.
+ */
+function useToday(): string {
+  const [today, setToday] = useState(todayLocal);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    function check() {
+      setToday(todayLocal());
+      clearTimeout(timer);
+      const midnight = new Date();
+      midnight.setHours(24, 0, 0, 0);
+      timer = setTimeout(check, midnight.getTime() - Date.now() + 100);
+    }
+    check();
+    window.addEventListener("focus", check);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("focus", check);
+    };
+  }, []);
+  return today;
+}
+
 /** Home occupies the overview and list grid areas; the editor stays mounted. */
 export function HomePage() {
+  const today = useToday();
+  const dashboard = useHomeDashboard(today);
   const vault = useVaultStore((s) => s.active);
   const contentVersion = useVaultContentStore((s) => s.version);
   const [inventory, setInventory] = useState<Inventory | null>(null);
@@ -140,9 +180,9 @@ export function HomePage() {
       <header className={styles.overview} data-testid="home-page">
         <div className={styles.heading}>
           <div>
-            <p className={styles.eyebrow}>Your workspace</p>
+            <p className={styles.eyebrow}>{formatLongDate(today)}</p>
             <h1>Home</h1>
-            <p className={styles.intro}>A little overview. A place to begin.</p>
+            <p className={styles.intro}>{greeting(new Date().getHours())} — here’s your day.</p>
           </div>
           <button type="button" className={styles.secondaryButton} onClick={() => useUIStore.getState().setViewMode("notes")}>
             Browse notes <ArrowRight size={15} aria-hidden="true" />
@@ -191,66 +231,77 @@ export function HomePage() {
         )}
       </header>
 
-      <section className={styles.captures} aria-labelledby="home-captures-title" data-testid="home-captures">
-        <header className={styles.captureHeader}>
-          <div>
-            <h2 id="home-captures-title">Capture list <span className={styles.count}>{inventory === null ? "—" : captures.length.toLocaleString()}</span></h2>
-            <p>Quick thoughts, ready when you are.</p>
-          </div>
-          <button type="button" className={styles.primaryButton} disabled={creating} onClick={() => void createCapture()}>
-            <Plus size={15} aria-hidden="true" /> {creating ? "Creating…" : "New capture"}
-          </button>
-        </header>
-        {actionError !== null && <p className={styles.error} role="alert">{actionError}</p>}
-        {captures.length > 0 && (
-          <label className={styles.filter}>
-            <Search size={15} aria-hidden="true" />
-            <input
-              type="search"
-              aria-label="Filter captures"
-              placeholder="Find a capture…"
-              value={query}
-              onChange={(e) => { setQuery(e.currentTarget.value); setLimit(PAGE_SIZE); }}
-            />
-          </label>
-        )}
-        <div className={styles.captureBody}>
-          {inventory === null ? (
-            <p className={styles.emptyText} role="status">{loading ? "Loading captures…" : "Capture list is unavailable. Retry loading storage above."}</p>
-          ) : captures.length === 0 ? (
-            <div className={styles.empty}>
-              <Inbox size={28} strokeWidth={1.4} aria-hidden="true" />
-              <h3>A place for your next idea</h3>
-              <p>Create a capture for a quick thought, a link, or something to come back to.</p>
-            </div>
-          ) : filtered.length === 0 ? (
-            <p className={styles.emptyText} role="status">No captures match “{query}”.</p>
-          ) : (
-            <>
-              <ul className={styles.captureList}>
-                {filtered.slice(0, limit).map((note) => (
-                  <li key={note.relPath}>
-                    <button type="button" className={styles.capture} onClick={() => void openCapture(note)} title={note.relPath}>
-                      <FileText size={17} className={styles.captureIcon} aria-hidden="true" />
-                      <span className={styles.captureText}>
-                        <strong>{note.title}</strong>
-                        <span>{formatRelative(note.mtime)}{note.tags.length > 0 && ` · ${note.tags.slice(0, 2).map((tag) => `#${tag}`).join(" ")}`}</span>
-                      </span>
-                      <ArrowRight size={14} className={styles.captureArrow} aria-hidden="true" />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-              {filtered.length > limit && (
-                <button type="button" className={styles.showMore} onClick={() => setLimit((n) => n + PAGE_SIZE)}>
-                  Show more captures ({(filtered.length - limit).toLocaleString()} remaining)
-                </button>
-              )}
-            </>
-          )}
+      <div className={styles.column}>
+        <div className={styles.planner}>
+          <AgendaCard
+            events={dashboard.events}
+            eventsError={dashboard.eventsError}
+            tasks={dashboard.items}
+            today={today}
+          />
+          <TasksCard tasks={dashboard.tasks} items={dashboard.items} error={dashboard.tasksError} today={today} onRefresh={dashboard.refreshTasks} />
         </div>
-        <footer className={styles.captureFooter}><Inbox size={13} aria-hidden="true" /> Stored in notes/_inbox/</footer>
-      </section>
+        <section className={styles.captures} aria-labelledby="home-captures-title" data-testid="home-captures">
+          <header className={styles.captureHeader}>
+            <div>
+              <h2 id="home-captures-title">Capture list <span className={styles.count}>{inventory === null ? "—" : captures.length.toLocaleString()}</span></h2>
+              <p>Quick thoughts, ready when you are.</p>
+            </div>
+            <button type="button" className={styles.primaryButton} disabled={creating} onClick={() => void createCapture()}>
+              <Plus size={15} aria-hidden="true" /> {creating ? "Creating…" : "New capture"}
+            </button>
+          </header>
+          {actionError !== null && <p className={styles.error} role="alert">{actionError}</p>}
+          {captures.length > 0 && (
+            <label className={styles.filter}>
+              <Search size={15} aria-hidden="true" />
+              <input
+                type="search"
+                aria-label="Filter captures"
+                placeholder="Find a capture…"
+                value={query}
+                onChange={(e) => { setQuery(e.currentTarget.value); setLimit(PAGE_SIZE); }}
+              />
+            </label>
+          )}
+          <div className={styles.captureBody}>
+            {inventory === null ? (
+              <p className={styles.emptyText} role="status">{loading ? "Loading captures…" : "Capture list is unavailable. Retry loading storage above."}</p>
+            ) : captures.length === 0 ? (
+              <div className={styles.empty}>
+                <Inbox size={28} strokeWidth={1.4} aria-hidden="true" />
+                <h3>A place for your next idea</h3>
+                <p>Create a capture for a quick thought, a link, or something to come back to.</p>
+              </div>
+            ) : filtered.length === 0 ? (
+              <p className={styles.emptyText} role="status">No captures match “{query}”.</p>
+            ) : (
+              <>
+                <ul className={styles.captureList}>
+                  {filtered.slice(0, limit).map((note) => (
+                    <li key={note.relPath}>
+                      <button type="button" className={styles.capture} onClick={() => void openCapture(note)} title={note.relPath}>
+                        <FileText size={17} className={styles.captureIcon} aria-hidden="true" />
+                        <span className={styles.captureText}>
+                          <strong>{note.title}</strong>
+                          <span>{formatRelative(note.mtime)}{note.tags.length > 0 && ` · ${note.tags.slice(0, 2).map((tag) => `#${tag}`).join(" ")}`}</span>
+                        </span>
+                        <ArrowRight size={14} className={styles.captureArrow} aria-hidden="true" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                {filtered.length > limit && (
+                  <button type="button" className={styles.showMore} onClick={() => setLimit((n) => n + PAGE_SIZE)}>
+                    Show more captures ({(filtered.length - limit).toLocaleString()} remaining)
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+          <footer className={styles.captureFooter}><Inbox size={13} aria-hidden="true" /> Stored in notes/_inbox/</footer>
+        </section>
+      </div>
     </>
   );
 }

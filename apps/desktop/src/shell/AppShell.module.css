@@ -25,7 +25,7 @@
 /* Home uses the same editor host, with a full-width storage overview and
    a wider capture card in place of the resizable navigation sidebar. */
 .homeShell {
-  grid-template-columns: var(--activity-width) minmax(280px, 0.9fr) 24px minmax(320px, 1.25fr) 32px;
+  grid-template-columns: var(--activity-width) minmax(300px, 1.15fr) 24px minmax(320px, 1fr) 32px;
   grid-template-rows: auto minmax(0, 1fr) 22px;
   grid-template-areas:
     "activity overview overview overview overview"
@@ -152,7 +152,7 @@
 
 @media (max-width: 1100px) {
   .homeShell {
-    grid-template-columns: var(--activity-width) minmax(260px, 0.9fr) 20px minmax(300px, 1.25fr) 24px;
+    grid-template-columns: var(--activity-width) minmax(280px, 1.1fr) 20px minmax(300px, 1fr) 24px;
   }
   .homeEditor { margin-bottom: 24px; }
 }

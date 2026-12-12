@@ -13,6 +13,7 @@ pub mod journal;
 pub mod note;
 pub mod search;
 pub mod sync;
+pub mod task;
 pub mod vault;
 pub mod watch;
 
@@ -26,5 +27,6 @@ pub use journal::{
 pub use note::{NoteDocument, NoteMeta, NoteWriteResult};
 pub use search::{SearchHit, TagCount};
 pub use sync::SyncStatus;
+pub use task::{TaskItem, TaskList};
 pub use vault::VaultInfo;
 pub use watch::{ChangeKind, VaultChange, VaultChanged, VaultWatchError};
