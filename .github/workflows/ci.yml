@@ -100,6 +100,12 @@ jobs:
             exit 1
           fi
 
+      # The LLM wiki is the source of truth for IPC facts; a command that is
+      # registered but undocumented is drift. Plain Node, no install needed
+      # (ubuntu-latest ships Node).
+      - name: Registered Tauri commands are documented in vault/wiki/ipc-api.md
+        run: node scripts/check-ipc-wiki.mjs
+
       - name: No package-lock.json / yarn.lock (pnpm only)
         run: |
           if [ -f package-lock.json ] || [ -f yarn.lock ]; then
