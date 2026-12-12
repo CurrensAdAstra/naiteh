@@ -230,6 +230,25 @@ pinned: false
   converge. Sidecars are never committed. A fresh vault whose history is only
   naiteh's own unsynced commits can join an existing destination (unrelated
   history); see [IPC API → Sync](ipc-api.md).
+- **Sync never overwrites outside edits** — naiteh's own writes take the vault
+  lock, but other programs don't. Every working-tree update of a sync
+  (adopting the remote, fast-forward, clean merge, merge with conflicts) is a
+  libgit2 *safe* checkout run **before** the branch moves: if a file it must
+  change or remove differs from the commit sync just made, or an untracked
+  or ignored file sits where the remote adds one, the whole checkout is
+  refused before anything is written and the sync fails with `AppError::Conflict` ("a file
+  changed on disk during sync; nothing was overwritten — sync again"). The
+  next sync commits that edit and merges normally. On a conflicted merge the
+  sidecar names are checked first, the sidecars are written after the
+  checkout, and they are removed again if the pending merge can't be saved,
+  so a failed sync does not leave sidecars without a pending merge, except
+  one that can't be removed (named in the error) or a crash in between. A
+  pending sidecar that can't be inspected keeps the merge pending and is
+  reported with its path. Machine-local files (`.naiteh/sync-state.json`,
+  `workspace.json`, `tags.json`) are never checked out from a remote, even
+  one an older client committed them to. Not covered: a libgit2 I/O error
+  in the middle of writing leaves the checkout half applied; local edits
+  are already committed and the next "Sync now" merges again.
 - **Sync path safety** — sidecar targets and the conflict-resolution commands
   reject absolute paths, `..`, any `.git` component, anything resolving outside
   the vault, and any symlink along the path (a remote can commit symlinks).

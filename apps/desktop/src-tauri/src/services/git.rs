@@ -467,6 +467,10 @@ fn is_dirty(repo: &Repository) -> Result<bool, AppError> {
     Ok(statuses.iter().any(|e| {
         e.status().intersects(dirty_mask)
             && !e.path().map(conflicts::is_sidecar_path).unwrap_or(false)
+            // Machine-local state is never committed (stage_all untracks
+            // it), so a HEAD from an older client that tracks it is not a
+            // local edit.
+            && !e.path().map(|p| MACHINE_LOCAL_FILES.contains(&p)).unwrap_or(false)
     }))
 }
 
@@ -581,11 +585,22 @@ fn finalize_pending_in(repo: &Repository, vault_root: &Path) -> Result<FinalizeO
     let Some(pending) = state.pending_merge else {
         return Ok(FinalizeOutcome::NoPending);
     };
-    let unresolved = pending
-        .sidecars
-        .iter()
-        .filter(|rel| std::fs::symlink_metadata(vault_root.join(rel.as_str())).is_ok())
-        .count();
+    // Only a sidecar that is really gone counts as resolved. One that can't
+    // be inspected (permissions, a lock, a file where its folder was)
+    // keeps the merge pending and is reported with its path and cause,
+    // since the Conflicts view may not be able to list it.
+    let mut unresolved = 0;
+    for rel in &pending.sidecars {
+        match std::fs::symlink_metadata(vault_root.join(rel.as_str())) {
+            Ok(_) => unresolved += 1,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(AppError::Io(format!(
+                    "cannot check conflict file {rel} ({e}); fix access to it, then sync again"
+                )))
+            }
+        }
+    }
     if unresolved > 0 {
         return Ok(FinalizeOutcome::StillPending(unresolved));
     }
@@ -742,6 +757,8 @@ pub fn integrate(
     let repo = open_repo(vault_root)?;
     // Edits may have landed while the fetch ran unlocked.
     handle_local_changes(&repo, mode)?;
+    #[cfg(test)]
+    test_hooks::after_local_changes(vault_root);
     let remote_commit = repo.find_commit(remote_oid).map_err(map_git_err)?;
     let branch_ref = format!("refs/heads/{}", plan.branch);
 
@@ -749,12 +766,13 @@ pub fn integrate(
         Ok(h) => h.peel_to_commit().map_err(map_git_err)?,
         Err(_) => {
             // Nothing committed locally (no trackable files): take the
-            // remote branch as-is.
+            // remote branch as-is. Check out first so a file another
+            // program created meanwhile is refused, not overwritten.
+            let remote_tree = remote_commit.tree().map_err(map_git_err)?;
+            safe_checkout(&repo, &remote_tree)?;
             repo.reference(&branch_ref, remote_oid, true, "naiteh: adopt remote")
                 .map_err(map_git_err)?;
             repo.set_head(&branch_ref).map_err(map_git_err)?;
-            repo.checkout_head(Some(git2::build::CheckoutBuilder::new().force()))
-                .map_err(map_git_err)?;
             return Ok(());
         }
     };
@@ -770,13 +788,13 @@ pub fn integrate(
         .graph_descendant_of(remote_oid, head_commit.id())
         .map_err(map_git_err)?
     {
+        let remote_tree = remote_commit.tree().map_err(map_git_err)?;
+        safe_checkout(&repo, &remote_tree)?;
         let mut head_ref = repo.find_reference(&branch_ref).map_err(map_git_err)?;
         head_ref
             .set_target(remote_oid, "naiteh: fast-forward")
             .map_err(map_git_err)?;
         repo.set_head(&branch_ref).map_err(map_git_err)?;
-        repo.checkout_head(Some(git2::build::CheckoutBuilder::new().force()))
-            .map_err(map_git_err)?;
         return Ok(());
     }
 
@@ -900,26 +918,42 @@ fn merge_into_branch(
             repo.commit(None, &sig, &sig, MSG_MERGE, &resolved_tree, &[head, remote])
                 .map_err(map_git_err)?
         };
+        // The commit exists only as an object until the working tree has
+        // taken the merged result; the branch moves after that.
+        safe_checkout(repo, &resolved_tree)?;
         let mut head_ref = repo.find_reference(branch_ref).map_err(map_git_err)?;
         head_ref
             .set_target(new_oid, "naiteh: merge")
             .map_err(map_git_err)?;
         repo.set_head(branch_ref).map_err(map_git_err)?;
-        repo.checkout_head(Some(git2::build::CheckoutBuilder::new().force()))
-            .map_err(map_git_err)?;
         return Ok(());
     }
 
-    // Conflicts: write the remote versions first (containment-checked, no
-    // working-tree change yet if any path is unsafe), then apply the
-    // merged result to the working tree without moving HEAD, then persist
-    // the pending merge so the next sync can record it.
-    let sidecars = write_sidecars(repo, vault_root, &sidecar_blobs)?;
-    repo.checkout_tree(
-        resolved_tree.as_object(),
-        Some(git2::build::CheckoutBuilder::new().force()),
-    )
-    .map_err(map_git_err)?;
+    // Conflicts. Order matters (sync spec, "Conflict files always belong
+    // to a pending merge"):
+    // 1. plan the sidecars: every path is containment-checked, nothing
+    //    written, so an unsafe remote path changes nothing;
+    // 2. apply the merged result (ours for collided files) without moving
+    //    HEAD; a file changed outside naiteh refuses the whole checkout;
+    // 3. write the sidecars, then persist the pending merge, removing the
+    //    sidecars again if either fails so none is left without a merge.
+    let planned = plan_sidecars(vault_root, &sidecar_blobs)?;
+    safe_checkout(repo, &resolved_tree)?;
+    let sidecars = write_planned_sidecars(repo, vault_root, &planned)?;
+    let persisted = ensure_gitignore(vault_root).and_then(|()| {
+        // The remote's .gitignore may lack naiteh's lines (above).
+        sync_state::set_pending_merge(
+            vault_root,
+            PendingMerge {
+                remote_oid: remote.id().to_string(),
+                sidecars: sidecars.clone(),
+                created_at: now_secs(),
+            },
+        )
+    });
+    if let Err(e) = persisted {
+        return Err(with_cleanup(e, vault_root, &sidecars));
+    }
     if join {
         // HEAD joins the remote history; the working tree (local files on
         // top of the remote ones) becomes the next commit once resolved.
@@ -928,16 +962,6 @@ fn merge_into_branch(
             .set_target(remote.id(), "naiteh: join existing vault")
             .map_err(map_git_err)?;
     }
-    // The remote's .gitignore may lack naiteh's lines.
-    ensure_gitignore(vault_root)?;
-    sync_state::set_pending_merge(
-        vault_root,
-        PendingMerge {
-            remote_oid: remote.id().to_string(),
-            sidecars: sidecars.clone(),
-            created_at: now_secs(),
-        },
-    )?;
     let n = sidecars.len();
     Err(AppError::Conflict(format!(
         "remote diverged on {n} file{}; their versions saved as *.conflict-<timestamp>.md — \
@@ -1006,14 +1030,97 @@ fn resolve_index_conflicts(index: &mut Index, join: bool) -> Result<Vec<(String,
     Ok(sidecars)
 }
 
+/// Message for a checkout libgit2 refused because a file it had to change
+/// differs from the last commit (written by another program mid-sync).
+const CHECKOUT_REFUSED: &str =
+    "a file changed on disk during sync; nothing was overwritten — sync again";
+
+/// Bring the working tree and index to `tree` without overwriting anything
+/// uncommitted. HEAD must still be the commit the working tree was last
+/// matched against (libgit2's baseline): call this before moving any ref.
+/// libgit2 checks every path before writing, so a refusal changes nothing
+/// (an I/O error in the middle of writing can still leave it half done).
+///
+/// Ignored files are never overwritten either. Machine-local state
+/// ([`MACHINE_LOCAL_FILES`]) is left out of the checkout even if a remote
+/// (an older naiteh) tracks it: another machine's `sync-state.json` must
+/// never replace this one's, and the next commit untracks it anyway.
+fn safe_checkout(repo: &Repository, tree: &Tree<'_>) -> Result<(), AppError> {
+    let tracked_local: Vec<&str> = MACHINE_LOCAL_FILES
+        .iter()
+        .copied()
+        .filter(|rel| tree.get_path(Path::new(rel)).is_ok())
+        .collect();
+    let filtered;
+    let target = if tracked_local.is_empty() {
+        tree
+    } else {
+        // Each path keeps what the checkout baseline (HEAD) has, so the
+        // checkout neither installs the remote's copy nor deletes a local
+        // one an older HEAD still tracks.
+        let head_tree = repo.head().ok().and_then(|h| h.peel_to_tree().ok());
+        let mut update = git2::build::TreeUpdateBuilder::new();
+        for rel in &tracked_local {
+            match head_tree
+                .as_ref()
+                .and_then(|t| t.get_path(Path::new(rel)).ok())
+            {
+                Some(entry) => {
+                    let mode = if entry.filemode() == i32::from(git2::FileMode::BlobExecutable) {
+                        git2::FileMode::BlobExecutable
+                    } else {
+                        git2::FileMode::Blob
+                    };
+                    update.upsert(*rel, entry.id(), mode);
+                }
+                None => {
+                    update.remove(*rel);
+                }
+            }
+        }
+        let oid = update.create_updated(repo, tree).map_err(map_git_err)?;
+        filtered = repo.find_tree(oid).map_err(map_git_err)?;
+        &filtered
+    };
+    repo.checkout_tree(
+        target.as_object(),
+        Some(
+            git2::build::CheckoutBuilder::new()
+                .safe()
+                .overwrite_ignored(false),
+        ),
+    )
+    .map_err(|e| {
+        if e.code() == ErrorCode::Conflict {
+            AppError::Conflict(CHECKOUT_REFUSED.into())
+        } else {
+            map_git_err(e)
+        }
+    })
+}
+
 /// Write each remote blob as `<stem>.conflict-<ts>[-N].<ext>` next to its
 /// original. Every target is containment-checked before anything is
 /// written. Returns the vault-relative sidecar paths.
+#[cfg(test)]
 fn write_sidecars(
     repo: &Repository,
     vault_root: &Path,
     blobs: &[(String, Oid)],
 ) -> Result<Vec<String>, AppError> {
+    let planned = plan_sidecars(vault_root, blobs)?;
+    write_planned_sidecars(repo, vault_root, &planned)
+}
+
+/// A sidecar to write: vault-relative path, absolute path, remote blob.
+type PlannedSidecar = (String, PathBuf, Oid);
+
+/// Choose an unused, containment-checked name for every sidecar. Writes
+/// nothing.
+fn plan_sidecars(
+    vault_root: &Path,
+    blobs: &[(String, Oid)],
+) -> Result<Vec<PlannedSidecar>, AppError> {
     let timestamp = chrono::Local::now().format("%Y-%m-%dT%H-%M-%S").to_string();
     let mut planned: Vec<(String, PathBuf, Oid)> = Vec::new();
     for (rel, oid) in blobs {
@@ -1033,13 +1140,78 @@ fn write_sidecars(
         };
         planned.push((sidecar_rel, abs, *oid));
     }
+    Ok(planned)
+}
+
+/// Write planned sidecars in order. On an error, the ones already written
+/// are removed before it is returned.
+fn write_planned_sidecars(
+    repo: &Repository,
+    vault_root: &Path,
+    planned: &[PlannedSidecar],
+) -> Result<Vec<String>, AppError> {
     let mut written = Vec::with_capacity(planned.len());
-    for (rel, abs, oid) in planned {
-        let blob = repo.find_blob(oid).map_err(map_git_err)?;
-        fsx::atomic_write(&abs, blob.content())?;
-        written.push(rel);
+    for (rel, _, oid) in planned {
+        // Check the name again at the write: the checkout (or another
+        // program) may have put a file there since it was planned.
+        let result = conflicts::safe_vault_target(vault_root, rel)
+            .and_then(|abs| {
+                let vacant = matches!(
+                    std::fs::symlink_metadata(&abs),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound
+                );
+                if !vacant {
+                    Err(AppError::Conflict(format!(
+                        "{rel} appeared during sync; nothing was overwritten — sync again"
+                    )))
+                } else {
+                    Ok(abs)
+                }
+            })
+            .and_then(|abs| {
+                let blob = repo.find_blob(*oid).map_err(map_git_err)?;
+                fsx::atomic_write(&abs, blob.content())
+            });
+        if let Err(e) = result {
+            return Err(with_cleanup(e, vault_root, &written));
+        }
+        written.push(rel.clone());
     }
     Ok(written)
+}
+
+/// Remove sidecars this sync wrote (after a later step failed) and return
+/// `err`, naming any sidecar that could not be removed so the user knows
+/// it is not part of a pending merge.
+fn with_cleanup(err: AppError, vault_root: &Path, rels: &[String]) -> AppError {
+    let left: Vec<&str> = rels
+        .iter()
+        .filter(|rel| {
+            let removed = conflicts::safe_vault_target(vault_root, rel)
+                .ok()
+                .map(|abs| match fsx::remove_file(&abs) {
+                    Ok(()) => true,
+                    Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+                })
+                .unwrap_or(false);
+            !removed
+        })
+        .map(String::as_str)
+        .collect();
+    if left.is_empty() {
+        return err;
+    }
+    let note = format!(
+        "; these conflict files could not be removed and belong to no merge, delete them: {}",
+        left.join(", ")
+    );
+    match err {
+        AppError::Io(m) => AppError::Io(m + &note),
+        AppError::NotFound(m) => AppError::NotFound(m + &note),
+        AppError::InvalidPath(m) => AppError::InvalidPath(m + &note),
+        AppError::Conflict(m) => AppError::Conflict(m + &note),
+        other => AppError::Io(format!("{other}{note}")),
+    }
 }
 
 /// Build `<dir>/<stem>.conflict-<ts>[-N].<ext>` (always `/`-separated)
@@ -1130,6 +1302,29 @@ pub fn sync_now(vault_root: &Path) -> Result<(), AppError> {
         integrate(vault_root, &plan, oid, LocalChanges::Commit)?;
     }
     push(vault_root)
+}
+
+/// Test-only injection point: lets a test write as "another program" in
+/// the window between committing local edits and the checkout.
+#[cfg(test)]
+pub(crate) mod test_hooks {
+    use std::cell::RefCell;
+    use std::path::Path;
+
+    type Hook = Box<dyn FnOnce(&Path)>;
+    thread_local! {
+        static AFTER_LOCAL_CHANGES: RefCell<Option<Hook>> = RefCell::new(None);
+    }
+
+    pub(crate) fn set_after_local_changes(f: impl FnOnce(&Path) + 'static) {
+        AFTER_LOCAL_CHANGES.with(|h| *h.borrow_mut() = Some(Box::new(f)));
+    }
+
+    pub(super) fn after_local_changes(vault_root: &Path) {
+        if let Some(f) = AFTER_LOCAL_CHANGES.with(|h| h.borrow_mut().take()) {
+            f(vault_root);
+        }
+    }
 }
 
 // ── helpers exposed for tests ────────────────────────────────────────────
@@ -1921,5 +2116,282 @@ mod tests {
         assert_ne!(written[0], written[1]);
         assert_eq!(read(v.path(), &written[0]), "a");
         assert_eq!(read(v.path(), &written[1]), "b");
+    }
+
+    // ── m1-m2-sync-checkout-safety ──────────────────────────────────────
+
+    fn assert_refused(err: AppError) {
+        match err {
+            AppError::Conflict(m) => assert!(m.contains("changed on disk"), "{m}"),
+            other => panic!("expected Conflict, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn outside_edit_during_fast_forward_is_not_overwritten() {
+        let (local, _remote, seed) = diverged_pair();
+        fsx::atomic_write(&seed.path().join("notes/x.md"), b"v1\n").unwrap();
+        fsx::atomic_write(&seed.path().join("notes/z.md"), b"z\n").unwrap();
+        sync_now(seed.path()).unwrap();
+        let before = head_oid(local.path());
+
+        test_hooks::set_after_local_changes(|root| {
+            std::fs::write(root.join("notes/x.md"), b"outside\n").unwrap();
+        });
+        assert_refused(sync_now(local.path()).unwrap_err());
+        assert_eq!(read(local.path(), "notes/x.md"), "outside\n");
+        assert_eq!(head_oid(local.path()), before);
+        assert_untouched(local.path(), "notes/z.md");
+    }
+
+    /// After a refused checkout nothing else moved: an unrelated remote
+    /// file was not written and the index still matches HEAD.
+    fn assert_untouched(root: &Path, unrelated: &str) {
+        assert!(!root.join(unrelated).exists(), "{unrelated} was written");
+        let repo = Repository::open(root).unwrap();
+        let head_tree = repo.head().unwrap().peel_to_tree().unwrap().id();
+        let index_tree = repo.index().unwrap().write_tree().unwrap();
+        assert_eq!(index_tree, head_tree, "index changed");
+    }
+
+    #[test]
+    fn untracked_file_where_remote_adds_one_is_not_overwritten() {
+        let (local, _remote, seed) = diverged_pair();
+        commit_change(seed.path(), "notes/new.md", b"remote\n", "remote adds");
+        push(seed.path()).unwrap();
+        let before = head_oid(local.path());
+
+        test_hooks::set_after_local_changes(|root| {
+            std::fs::write(root.join("notes/new.md"), b"mine\n").unwrap();
+        });
+        assert_refused(sync_now(local.path()).unwrap_err());
+        assert_eq!(read(local.path(), "notes/new.md"), "mine\n");
+        assert_eq!(head_oid(local.path()), before);
+    }
+
+    #[test]
+    fn outside_edit_during_clean_merge_is_not_overwritten() {
+        let (local, _remote, seed) = diverged_pair();
+        commit_change(local.path(), "notes/local-only.md", b"l\n", "local");
+        commit_change(seed.path(), "notes/x.md", b"remote v1\n", "remote");
+        push(seed.path()).unwrap();
+        let before = head_oid(local.path());
+
+        test_hooks::set_after_local_changes(|root| {
+            std::fs::write(root.join("notes/x.md"), b"outside\n").unwrap();
+        });
+        assert_refused(sync_now(local.path()).unwrap_err());
+        assert_eq!(read(local.path(), "notes/x.md"), "outside\n");
+        assert_eq!(head_oid(local.path()), before);
+        let repo = Repository::open(local.path()).unwrap();
+        assert_eq!(
+            repo.head()
+                .unwrap()
+                .peel_to_commit()
+                .unwrap()
+                .parent_count(),
+            1
+        );
+    }
+
+    #[test]
+    fn outside_edit_during_conflicted_merge_writes_no_sidecars() {
+        let (local, _remote, seed) = diverged_pair();
+        commit_change(local.path(), "notes/x.md", b"local v1\n", "local");
+        fsx::atomic_write(&seed.path().join("notes/x.md"), b"remote v1\n").unwrap();
+        fsx::atomic_write(&seed.path().join("notes/y.md"), b"remote y\n").unwrap();
+        sync_now(seed.path()).unwrap();
+        let before = head_oid(local.path());
+
+        test_hooks::set_after_local_changes(|root| {
+            std::fs::write(root.join("notes/y.md"), b"outside\n").unwrap();
+        });
+        assert_refused(sync_now(local.path()).unwrap_err());
+        assert_eq!(read(local.path(), "notes/y.md"), "outside\n");
+        assert_eq!(read(local.path(), "notes/x.md"), "local v1\n");
+        assert!(sidecars_under(local.path()).is_empty());
+        assert!(sync_state::load(local.path())
+            .unwrap()
+            .pending_merge
+            .is_none());
+        assert_eq!(head_oid(local.path()), before);
+    }
+
+    #[test]
+    fn sync_after_refused_checkout_merges_the_outside_edit() {
+        let (local, remote, seed) = diverged_pair();
+        commit_change(seed.path(), "notes/remote-only.md", b"r\n", "remote");
+        push(seed.path()).unwrap();
+
+        test_hooks::set_after_local_changes(|root| {
+            std::fs::write(root.join("notes/remote-only.md"), b"outside\n").unwrap();
+        });
+        assert_refused(sync_now(local.path()).unwrap_err());
+
+        // Second sync: the outside file is committed; both sides added the
+        // same path with different content, so it is a normal conflict and
+        // the local version is kept, never lost.
+        let err = sync_now(local.path()).unwrap_err();
+        assert!(matches!(err, AppError::Conflict(_)), "{err:?}");
+        assert_eq!(read(local.path(), "notes/remote-only.md"), "outside\n");
+        let pairs = sidecars_under(local.path());
+        assert_eq!(pairs.len(), 1);
+        assert_eq!(read(local.path(), &pairs[0].conflict_rel_path), "r\n");
+        drop(remote);
+    }
+
+    #[test]
+    fn failed_pending_merge_save_removes_the_sidecars() {
+        let (local, _remote, seed) = diverged_pair();
+        commit_change(local.path(), "notes/x.md", b"local v1\n", "local");
+        fsx::atomic_write(&seed.path().join("notes/x.md"), b"remote v1\n").unwrap();
+        fsx::atomic_write(&seed.path().join("notes/r.md"), b"r\n").unwrap();
+        sync_now(seed.path()).unwrap();
+
+        test_hooks::set_after_local_changes(|root| {
+            // Make the sync-state file unreadable: a directory in its place.
+            let state = root.join(".naiteh").join("sync-state.json");
+            let _ = std::fs::remove_file(&state);
+            std::fs::create_dir_all(&state).unwrap();
+        });
+        let err = sync_now(local.path()).unwrap_err();
+        assert!(
+            !matches!(err, AppError::Conflict(ref m) if m.contains("conflict-")),
+            "{err:?}"
+        );
+        assert!(
+            sidecars_under(local.path()).is_empty(),
+            "orphaned sidecars left"
+        );
+        assert_eq!(read(local.path(), "notes/x.md"), "local v1\n");
+        // The checkout ran (the non-colliding remote file is there), so the
+        // sidecar was written and then removed, not never written.
+        assert_eq!(read(local.path(), "notes/r.md"), "r\n");
+        assert!(matches!(err, AppError::Io(_)), "{err:?}");
+    }
+
+    #[test]
+    fn first_sync_of_a_new_vault_does_not_overwrite_an_outside_file() {
+        let (bare, _m1) = existing_remote();
+        let m2 = tempdir().unwrap();
+        init(m2.path()).unwrap();
+        set_remote(m2.path(), &remote_url(bare.path())).unwrap();
+
+        test_hooks::set_after_local_changes(|root| {
+            fsx::atomic_write(&root.join("notes/shared.md"), b"mine\n").unwrap();
+        });
+        assert_refused(sync_now(m2.path()).unwrap_err());
+        assert_eq!(read(m2.path(), "notes/shared.md"), "mine\n");
+    }
+
+    #[test]
+    fn joining_does_not_overwrite_an_outside_file() {
+        let (bare, _m1) = existing_remote();
+        let m2 = tempdir().unwrap();
+        fsx::atomic_write(&m2.path().join("notes/own.md"), b"from m2\n").unwrap();
+        init(m2.path()).unwrap();
+        set_remote(m2.path(), &remote_url(bare.path())).unwrap();
+        let before = head_oid(m2.path());
+
+        test_hooks::set_after_local_changes(|root| {
+            std::fs::write(root.join("notes/shared.md"), b"mine\n").unwrap();
+        });
+        assert_refused(sync_now(m2.path()).unwrap_err());
+        assert_eq!(read(m2.path(), "notes/shared.md"), "mine\n");
+        assert_eq!(head_oid(m2.path()), before);
+    }
+
+    #[test]
+    fn ignored_local_file_is_not_overwritten_by_a_tracked_remote_one() {
+        let (local, _remote, seed) = diverged_pair();
+        let gi = local.path().join(".gitignore");
+        let mut rules = std::fs::read_to_string(&gi).unwrap();
+        rules.push_str("notes/private.md\n");
+        commit_change(local.path(), ".gitignore", rules.as_bytes(), "ignore");
+        commit_change(seed.path(), "notes/private.md", b"remote\n", "remote");
+        push(seed.path()).unwrap();
+
+        test_hooks::set_after_local_changes(|root| {
+            std::fs::write(root.join("notes/private.md"), b"mine\n").unwrap();
+        });
+        assert_refused(sync_now(local.path()).unwrap_err());
+        assert_eq!(read(local.path(), "notes/private.md"), "mine\n");
+    }
+
+    #[test]
+    fn remote_tracked_machine_local_state_is_never_checked_out() {
+        let (local, remote, seed) = diverged_pair();
+        // An older client committed machine-local state, including a
+        // pending merge naming a sidecar that does not exist.
+        let seed_repo = Repository::open(seed.path()).unwrap();
+        fsx::atomic_write(
+            &seed.path().join(".naiteh/workspace.json"),
+            b"{\"m\":\"seed\"}",
+        )
+        .unwrap();
+        let planted = format!(
+            "{{\"pendingMerge\":{{\"remoteOid\":\"{}\",\"sidecars\":[\"notes/none.md\"],\"createdAt\":0}}}}",
+            head_oid(seed.path())
+        );
+        fsx::atomic_write(
+            &seed.path().join(".naiteh/sync-state.json"),
+            planted.as_bytes(),
+        )
+        .unwrap();
+        let mut index = seed_repo.index().unwrap();
+        index.add_path(Path::new(".naiteh/workspace.json")).unwrap();
+        index
+            .add_path(Path::new(".naiteh/sync-state.json"))
+            .unwrap();
+        index.write().unwrap();
+        let tree = seed_repo.find_tree(index.write_tree().unwrap()).unwrap();
+        let parent = seed_repo.head().unwrap().peel_to_commit().unwrap();
+        let sig = signature_for(&seed_repo).unwrap();
+        seed_repo
+            .commit(Some("HEAD"), &sig, &sig, "old client", &tree, &[&parent])
+            .unwrap();
+        push(seed.path()).unwrap();
+
+        fsx::atomic_write(
+            &local.path().join(".naiteh/workspace.json"),
+            b"{\"m\":\"local\"}",
+        )
+        .unwrap();
+        sync_now(local.path()).unwrap();
+        assert_eq!(
+            read(local.path(), ".naiteh/workspace.json"),
+            "{\"m\":\"local\"}"
+        );
+        assert!(sync_state::load(local.path())
+            .unwrap()
+            .pending_merge
+            .is_none());
+        assert_eq!(head_oid(local.path()), bare_head(remote.path()));
+        // The tracked-but-skipped state is not a local edit: Pull still works.
+        assert!(!status(local.path(), None, false).unwrap().dirty);
+        pull_ff_only(local.path()).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_sidecar_that_cannot_be_inspected_keeps_the_merge_pending_and_is_named() {
+        use std::os::unix::fs::PermissionsExt;
+        let (local, _remote, _seed, _head) = conflicted_sync();
+        let notes = local.path().join("notes");
+        std::fs::set_permissions(&notes, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let blocked = std::fs::symlink_metadata(notes.join("x.md")).is_err();
+        let outcome = finalize_pending_merge(local.path());
+        std::fs::set_permissions(&notes, std::fs::Permissions::from_mode(0o755)).unwrap();
+        if !blocked {
+            return; // running as root: permissions are not enforced
+        }
+        match outcome {
+            Err(AppError::Io(m)) => assert!(m.contains("notes/x.conflict-"), "{m}"),
+            other => panic!("expected Io naming the sidecar, got {other:?}"),
+        }
+        assert!(sync_state::load(local.path())
+            .unwrap()
+            .pending_merge
+            .is_some());
     }
 }
