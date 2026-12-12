@@ -120,8 +120,10 @@ the local file (version-checked). See [IPC API](ipc-api.md#backup-targets).
 └── attachments/              ← images, PDFs etc. referenced from notes
 ```
 
-The in-memory tag index (`services/index.rs`) is rebuilt on vault open / after
-any write; v1 keeps no on-disk tag cache (a future `tags.json` may live under
+The in-memory tag index (`services/index.rs`) is built on first use and
+invalidated by every write; the next read rebuilds it, re-reading only notes
+whose mtime or size changed (see
+[Concurrency & Safety → Tag index](concurrency-safety.md)). v1 keeps no on-disk tag cache (a future `tags.json` may live under
 `.naiteh/`). The Sync feature keeps `.gitignore` covering the machine-local
 files above (`.naiteh/sync-state.json`, `.naiteh/workspace.json`,
 `.naiteh/tags.json`): missing lines are appended to an existing `.gitignore` on
@@ -243,6 +245,7 @@ and timestamps fall back to filesystem mtime.
 > are written by the Evernote importer but ignored when reading.
 
 A future field `date: YYYY-MM-DD` is reserved for v1.5 (assign arbitrary notes to
-specific calendar days, Agenda-style). v1 does not implement this — only journal
-entries (by file name) and notes whose filesystem mtime falls on that date
-appear on the timeline.
+specific calendar days, Agenda-style). v1 does not implement this: a journal
+entry appears on the date of its file name, and a note on the date of its
+`created` front matter, or of its file mtime when `created` is missing or does
+not parse (see [IPC API → Day assignment](ipc-api.md)).

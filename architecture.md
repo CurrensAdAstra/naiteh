@@ -142,6 +142,9 @@ naiteh/
         │   │                             useMenuEvents, useWorkspaceLifecycle,
         │   │                             useDraftCloseGuard (mounted by App)
         │   ├── features/
+        │   │   ├── home/               ← daily dashboard: agenda, vault tasks,
+        │   │   │                          captures, scratchpad
+        │   │   ├── backup/
         │   │   ├── chat/               ← ModelPicker (AI chat in notes; flow in lib/chatMd/)
         │   │   ├── auth/               ← LoginScreen (unlock / legacy conversion),
         │   │   │                          AuditLogList, app-lock password rules
@@ -182,6 +185,8 @@ naiteh/
                 │   ├── ai.rs
                 │   ├── attachments.rs
                 │   ├── auth.rs
+                │   ├── backup.rs
+                │   ├── calendar.rs
                 │   ├── evernote.rs
                 │   ├── journal.rs
                 │   ├── notes.rs
@@ -189,6 +194,7 @@ naiteh/
                 │   ├── settings.rs
                 │   ├── sync.rs
                 │   ├── tags.rs
+                │   ├── tasks.rs
                 │   ├── vault.rs
                 │   └── workspace.rs
                 ├── domain/             ← pure domain types + AppError,
@@ -205,12 +211,18 @@ naiteh/
                 │   ├── note.rs          ← NoteMeta
                 │   ├── search.rs        ← SearchHit, TagCount
                 │   ├── sync.rs          ← SyncStatus
-                │   └── vault.rs         ← VaultInfo
+                │   ├── task.rs          ← TaskItem (GFM task overview)
+                │   ├── vault.rs         ← VaultInfo
+                │   └── watch.rs         ← vault:changed / vault:watch-error payloads
                 └── services/           ← side-effectful logic
                     ├── mod.rs
                     ├── app_lock.rs     ← optional Argon2id app lock + legacy conversion
                     ├── attachments.rs
                     ├── auth.rs         ← legacy account verification + audit log
+                    ├── backup.rs       ← one-way mirror to Drive folder / SFTP targets
+                    ├── backup_sftp.rs  ← SFTP RemoteFs (ssh2)
+                    ├── calendar.rs     ← read-only calendar subscriptions (ICS)
+                    ├── chat_doc.rs     ← chat-note format (chatgpt-md port)
                     ├── config.rs       ← AppConfig on disk, AppConfigView over IPC
                     ├── conflicts.rs    ← sync-conflict discovery + resolution
                     ├── credentials.rs  ← OS credential references + safe migration
@@ -219,14 +231,19 @@ naiteh/
                     ├── fs_naming.rs    ← shared sanitize/MIME/label helpers
                     ├── git.rs          ← phased sync: prepare / fetch / integrate / push
                     ├── hooks.rs        ← CLI hooks (on-note-save / on-journal-save / on-sync)
-                    ├── index.rs        ← in-memory tag index (generation-checked)
+                    ├── index.rs        ← in-memory tag index (generation-checked,
+                    │                     incremental rebuild)
+                    ├── llm.rs          ← LLM providers: request builders, streaming
                     ├── notes.rs        ← front matter, slugify, normalize_rel_path,
                     │                     resolve_in_vault
+                    ├── own_changes.rs  ← recent own writes (watcher echo filter)
                     ├── session.rs      ← ActiveSession gate, memory-only access (no expiry)
                     ├── sync_state.rs   ← .naiteh/sync-state.json (last sync, pending merge)
+                    ├── tasks.rs        ← GFM task-item parser for the task overview
                     ├── timeline.rs     ← activity/timeline items from the index
                     ├── vault_lock.rs   ← per-vault mutex + originating-root check
                     ├── vault_path.rs   ← vault-root validation (no home / system dirs)
+                    ├── watcher.rs      ← external file-change watcher (notify)
                     └── workspace.rs    ← per-vault last-opened state
 ```
 

@@ -84,7 +84,7 @@ Per-vault settings live separately in `<vault>/.naiteh/config.json`.
 
 ### Appearance
 
-Set through `app_config_set_appearance` (see [IPC API](ipc-api.md#ai-assist));
+Set through `app_config_set_appearance` (see [IPC API](ipc-api.md#app-config-commands));
 the renderer applies it as CSS custom properties on the document root
 (palette color tokens, `--font-ui`, `--font-editor`).
 
