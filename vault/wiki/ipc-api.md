@@ -726,6 +726,7 @@ Data](vault-and-data.md#backup).
 BackupTarget { id, kind: "drive" | "sftp", name, enabled, autoBackup: bool,
   intervalMinutes: number /* default 30, min 5 */, lastBackupAt: number | null,
   lastError: string | null,
+  lastSkipped: number /* items the last successful run could not read; while > 0 auto-backup stays due */,
   drive?: { folder: string },
   sftp?: { host, port, username, authMethod: "password" | "key", keyPath: string | null,
            hasPassword: bool, hasPassphrase: bool, remoteDir, hostKeyFingerprint: string | null } }

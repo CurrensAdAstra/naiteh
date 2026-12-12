@@ -114,6 +114,7 @@ fn new_target(kind: &str, name: String) -> Result<StoredTarget, AppError> {
         last_backup_at: None,
         last_error: None,
         last_attempt_at: None,
+        last_skipped: 0,
         drive: None,
         sftp: None,
     })
@@ -365,6 +366,11 @@ pub async fn backup_test(
 
 /// Run one target and record the outcome. `Err` only when the target is
 /// already running (`Conflict`); run failures land in `result.error`.
+///
+/// The outcome is stored on the target before the run guard is released,
+/// so an older run can never overwrite a newer run's `lastSkipped` /
+/// `lastError`. If storing it fails, the result says so: the scheduler
+/// relies on the stored outcome.
 async fn run_one(
     app: &AppHandle,
     config_dir: &Path,
@@ -380,36 +386,51 @@ async fn run_one(
     );
     let started = std::time::Instant::now();
     let id = target.id.clone();
-    let credential_dir = dir.clone();
-    let outcome = fsx::run_blocking(move || {
+    let id2 = id.clone();
+    let finished = fsx::run_blocking(move || {
         let _guard = guard;
-        let remote = backup::open_target(&credential_dir, &target)?;
-        let mut last_emit = std::time::Instant::now() - Duration::from_secs(1);
-        let mut progress = |done: usize, total: usize, rel: &str| {
-            if done == total || last_emit.elapsed() >= Duration::from_millis(100) {
-                last_emit = std::time::Instant::now();
-                let _ = app2.emit(
-                    PROGRESS_EVENT,
-                    ProgressPayload {
-                        target_id: &target.id,
-                        done,
-                        total,
-                        rel_path: rel,
-                    },
-                );
-            }
+        let run = (|| {
+            let remote = backup::open_target(&dir, &target)?;
+            let mut last_emit = std::time::Instant::now() - Duration::from_secs(1);
+            let mut progress = |done: usize, total: usize, rel: &str| {
+                if done == total || last_emit.elapsed() >= Duration::from_millis(100) {
+                    last_emit = std::time::Instant::now();
+                    let _ = app2.emit(
+                        PROGRESS_EVENT,
+                        ProgressPayload {
+                            target_id: &target.id,
+                            done,
+                            total,
+                            rel_path: rel,
+                        },
+                    );
+                }
+            };
+            backup::run_backup(
+                &root,
+                remote.as_ref(),
+                &backup::now_stamp(),
+                calendar::unix_now(),
+                &mut progress,
+            )
+        })();
+        let (err, skipped) = match &run {
+            Ok(o) => (None, o.skipped),
+            Err(e) => (Some(e.to_string()), 0),
         };
-        backup::run_backup(
-            &root,
-            remote.as_ref(),
-            &backup::now_stamp(),
-            calendar::unix_now(),
-            &mut progress,
-        )
+        let now = calendar::unix_now();
+        let saved = backup::modify_target(&dir, &id2, |t| {
+            backup::record_run_outcome(t, now, err, skipped);
+            Ok(())
+        });
+        Ok((run, saved))
     })
     .await;
-    let now = calendar::unix_now();
-    let result = match &outcome {
+    let (outcome, saved) = match finished {
+        Ok((run, saved)) => (run, saved.map(|_| ())),
+        Err(e) => (Err(e), Ok(())),
+    };
+    let mut result = match &outcome {
         Ok(o) => BackupRunResult {
             target_id: id.clone(),
             uploaded: o.uploaded,
@@ -431,18 +452,13 @@ async fn run_one(
             error: Some(e.to_string()),
         },
     };
-    let (dir2, id2, err) = (dir, id.clone(), result.error.clone());
-    let _ = fsx::run_blocking(move || {
-        backup::modify_target(&dir2, &id2, |t| {
-            t.last_attempt_at = Some(now);
-            if err.is_none() {
-                t.last_backup_at = Some(now);
-            }
-            t.last_error = err;
-            Ok(())
-        })
-    })
-    .await;
+    if let Err(e) = saved {
+        if result.error.is_none() {
+            result.error = Some(format!(
+                "Backup finished, but its status could not be saved: {e}"
+            ));
+        }
+    }
     let _ = app.emit(
         DONE_EVENT,
         DonePayload {

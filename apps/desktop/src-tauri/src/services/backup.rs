@@ -136,6 +136,10 @@ pub struct StoredTarget {
     /// retrying a failing target every minute. Not in the view.
     #[serde(default)]
     pub last_attempt_at: Option<i64>,
+    /// Items the last successful run could not read (`RunOutcome.skipped`).
+    /// While non-zero the scheduler keeps the target due.
+    #[serde(default)]
+    pub last_skipped: usize,
     #[serde(default)]
     pub drive: Option<DriveConfig>,
     #[serde(default)]
@@ -176,6 +180,7 @@ pub struct BackupTarget {
     pub interval_minutes: u32,
     pub last_backup_at: Option<i64>,
     pub last_error: Option<String>,
+    pub last_skipped: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub drive: Option<DriveConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -203,6 +208,7 @@ impl StoredTarget {
                 .last_error
                 .clone()
                 .map(|e| credentials::redact_text(e, &secrets)),
+            last_skipped: self.last_skipped,
             drive: self.drive.clone(),
             sftp: self.sftp.as_ref().map(|s| SftpView {
                 host: s.host.clone(),
@@ -790,14 +796,19 @@ fn walk_files_detailed(
                 continue;
             }
         };
+        let mut folder_counted = false;
         for entry in entries {
             let entry = match entry {
                 Ok(entry) => entry,
                 Err(_) => {
                     // Nameless failure: protect the whole folder ("" = the
-                    // vault root, i.e. trash nothing this run).
+                    // vault root, i.e. trash nothing this run). Counted once
+                    // per folder, like a folder that can't be listed.
                     gaps.protected.insert(prefix.clone());
-                    gaps.skipped += 1;
+                    if !folder_counted {
+                        gaps.skipped += 1;
+                        folder_counted = true;
+                    }
                     continue;
                 }
             };
@@ -811,8 +822,10 @@ fn walk_files_detailed(
             let file_name = entry.file_name();
             let Some(name) = file_name.to_str() else {
                 // Can't be a manifest key, so nothing to protect; count it
-                // only if it would have been backed up (junk names wouldn't).
-                if keep(&join(&file_name.to_string_lossy())) {
+                // only if it would have been backed up (junk names and
+                // symlinks wouldn't).
+                let is_link = entry.file_type().is_ok_and(|t| t.is_symlink());
+                if !is_link && keep(&join(&file_name.to_string_lossy())) {
                     gaps.skipped += 1;
                 }
                 continue;
@@ -903,7 +916,8 @@ pub fn plan(local: &Listing, remote: &BTreeMap<String, ManifestEntry>) -> Plan {
 
 /// `rel` is in `protected` or under a protected folder (`""` = the vault
 /// root, protecting everything). Looks up `rel` and each ancestor, so the
-/// cost is O(depth · log |protected|) per key, not O(|protected|).
+/// cost is O(depth · log |protected|) per key, not O(|protected|). Both
+/// sides must already be case-folded ([`fold_case`]).
 fn is_protected(rel: &str, protected: &BTreeSet<String>) -> bool {
     if protected.is_empty() {
         return false;
@@ -929,12 +943,26 @@ pub fn plan_protected(
             _ => p.upload.push(rel.clone()),
         }
     }
+    // Compare case-insensitively: on a case-insensitive vault the manifest
+    // may spell a protected folder differently. Over-protecting on a
+    // case-sensitive vault only keeps a backup copy one run longer.
+    let folded: BTreeSet<String> = protected.iter().map(|p| fold_case(p)).collect();
     p.trash = remote
         .keys()
-        .filter(|k| !local.contains_key(*k) && !is_protected(k, protected))
+        .filter(|k| {
+            !local.contains_key(*k) && (folded.is_empty() || !is_protected(&fold_case(k), &folded))
+        })
         .cloned()
         .collect();
     p
+}
+
+/// Caseless key for path matching. Upper- then lower-casing maps more
+/// case variants together than `to_lowercase` alone (e.g. final sigma `ς`
+/// and `Σ` both become `σ`), approximating Unicode case folding without a
+/// new dependency. Errs toward treating paths as equal, i.e. keeping.
+fn fold_case(s: &str) -> String {
+    s.to_uppercase().to_lowercase()
 }
 
 // ── remote abstraction ───────────────────────────────────────────────────
@@ -1448,14 +1476,27 @@ pub fn record_run_start(id: &str) {
     map.insert(id.to_string(), cur);
 }
 
-/// Failed runs (including a locked credential store) remain retryable without
-/// another edit. The usual interval still bounds retries.
+/// Failed runs (including a locked credential store) and runs that skipped
+/// unreadable items remain retryable without another edit. The usual
+/// interval still bounds retries.
 pub fn is_due(t: &StoredTarget, now: i64, vault_changed: bool) -> bool {
-    if !(t.enabled && t.auto_backup && t.runnable() && (vault_changed || t.last_error.is_some())) {
+    let retry = t.last_error.is_some() || t.last_skipped > 0;
+    if !(t.enabled && t.auto_backup && t.runnable() && (vault_changed || retry)) {
         return false;
     }
     let last = t.last_backup_at.max(t.last_attempt_at);
     last.is_none_or(|l| now - l >= i64::from(t.interval_minutes) * 60)
+}
+
+/// Store a finished run on its target. A failed run keeps the previous
+/// `last_backup_at` and `last_skipped` (nothing was re-checked).
+pub fn record_run_outcome(t: &mut StoredTarget, now: i64, err: Option<String>, skipped: usize) {
+    t.last_attempt_at = Some(now);
+    if err.is_none() {
+        t.last_backup_at = Some(now);
+        t.last_skipped = skipped;
+    }
+    t.last_error = err;
 }
 
 // ── one run per target ───────────────────────────────────────────────────
@@ -1529,6 +1570,7 @@ mod tests {
             last_backup_at: None,
             last_error: None,
             last_attempt_at: None,
+            last_skipped: 0,
             drive: Some(DriveConfig {
                 folder: folder.into(),
             }),
@@ -1689,6 +1731,39 @@ mod tests {
         let m = load_manifest(&remote).unwrap();
         assert_eq!(m.files.len(), 1);
         assert!(m.files.contains_key("notes/a.md"));
+    }
+
+    #[test]
+    fn plan_protected_ignores_case_when_matching_protected_paths() {
+        // A case-insensitive vault: the manifest spells the folder
+        // `Project`, the unreadable folder is now listed as `project`.
+        let local: Listing = Listing::new();
+        let m = ManifestEntry {
+            size: 1,
+            hash: "h".into(),
+        };
+        let remote: BTreeMap<String, ManifestEntry> = [
+            ("notes/Project/a.md".to_string(), m.clone()),
+            ("notes/other.md".to_string(), m),
+        ]
+        .into_iter()
+        .collect();
+        let protected: BTreeSet<String> = ["notes/project".to_string()].into_iter().collect();
+        let p = plan_protected(&local, &remote, &protected);
+        assert_eq!(p.trash, vec!["notes/other.md".to_string()]);
+
+        // Final sigma: `ς` and `Σ` are case variants but lower-case apart.
+        let remote: BTreeMap<String, ManifestEntry> = [(
+            "notes/Σ/a.md".to_string(),
+            ManifestEntry {
+                size: 1,
+                hash: "h".into(),
+            },
+        )]
+        .into_iter()
+        .collect();
+        let protected: BTreeSet<String> = ["notes/ς".to_string()].into_iter().collect();
+        assert!(plan_protected(&local, &remote, &protected).trash.is_empty());
     }
 
     #[test]
@@ -2085,6 +2160,50 @@ mod tests {
         note_vault_changed();
         assert!(changed_since_last_run("gen-test"));
         assert!(changed_since_last_run("never-ran"));
+    }
+
+    #[test]
+    fn is_due_retries_skipped_runs() {
+        let mut t = drive_target("/x");
+        let now = 10_000;
+        t.last_backup_at = Some(now - 30 * 60);
+        t.last_attempt_at = Some(now - 30 * 60);
+        assert!(!is_due(&t, now, false), "clean unchanged runs stay idle");
+        t.last_skipped = 1;
+        assert!(
+            is_due(&t, now, false),
+            "skipped files make the target due without another edit"
+        );
+        t.last_attempt_at = Some(now - 60);
+        assert!(!is_due(&t, now, false), "still bounded by the interval");
+    }
+
+    #[test]
+    fn record_run_outcome_stores_skipped_on_success_only() {
+        let mut t = drive_target("/x");
+        record_run_outcome(&mut t, 100, None, 2);
+        assert_eq!(
+            (t.last_skipped, t.last_backup_at, t.last_attempt_at),
+            (2, Some(100), Some(100))
+        );
+        assert_eq!(t.view().last_skipped, 2);
+        record_run_outcome(&mut t, 200, Some("timed out".into()), 0);
+        assert_eq!(t.last_skipped, 2, "a failed run keeps the previous count");
+        assert_eq!(t.last_backup_at, Some(100));
+        assert_eq!(t.last_error.as_deref(), Some("timed out"));
+        record_run_outcome(&mut t, 300, None, 0);
+        assert_eq!((t.last_skipped, t.last_error.clone()), (0, None));
+        let now = 300 + 30 * 60;
+        assert!(!is_due(&t, now, false), "a clean run goes idle again");
+    }
+
+    #[test]
+    fn old_target_json_loads_with_zero_skipped() {
+        let json = r#"{"id":"a","kind":"drive","name":"D","enabled":true,"drive":{"folder":"/x"}}"#;
+        let t: StoredTarget = serde_json::from_str(json).unwrap();
+        assert_eq!(t.last_skipped, 0);
+        let out = serde_json::to_value(t.view()).unwrap();
+        assert_eq!(out["lastSkipped"], 0);
     }
 
     #[test]
@@ -2501,6 +2620,26 @@ mod tests {
         );
         let m = load_manifest(&remote).unwrap();
         assert_eq!(m.files["notes/c.md"].hash, old_hash);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn non_utf8_symlinks_are_not_counted_as_skipped() {
+        use std::os::unix::ffi::OsStrExt;
+        let vault = tempdir().unwrap();
+        let target = tempdir().unwrap();
+        write(vault.path(), "notes/a.md", "A");
+        // Symlinks are never backed up, so a non-UTF-8 one is not a gap.
+        let link = vault
+            .path()
+            .join("notes")
+            .join(std::ffi::OsStr::from_bytes(b"\xfflink.md"));
+        if std::os::unix::fs::symlink(vault.path().join("notes/a.md"), &link).is_err() {
+            return; // filesystem refuses non-UTF-8 names
+        }
+        let remote = LocalDirFs::new(target.path().to_path_buf());
+        let r = run_backup(vault.path(), &remote, "s1", 1, &mut noop()).unwrap();
+        assert_eq!((r.uploaded, r.skipped), (1, 0));
     }
 
     #[cfg(unix)]

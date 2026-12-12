@@ -262,6 +262,12 @@ function TargetRow({
         {target.lastBackupAt !== null
           ? `Last backup: ${formatBackupTime(target.lastBackupAt)}`
           : "Never backed up"}
+        {target.lastSkipped > 0 && (
+          <span className={b.warnText}>
+            {" "}
+            · {target.lastSkipped} skipped (unreadable) on last run
+          </span>
+        )}
         {target.lastError !== null && (
           <span className={b.errorText}> · Last error: {target.lastError}</span>
         )}
