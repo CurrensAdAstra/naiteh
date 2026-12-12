@@ -1,0 +1,20 @@
+---
+reviewer: codex (OpenAI GPT family)
+role: code+performance
+homogeneous: false
+base: 4399037
+date: 2026-12-11
+---
+
+## Findings
+
+| ID | Severity | File:line | Finding | Failure scenario | Status |
+|---|---|---|---|---|---|
+| R1 | blocking | `apps/desktop/src-tauri/src/services/index.rs:408`, `apps/desktop/src-tauri/src/services/index.rs:421`, `apps/desktop/src-tauri/src/services/index.rs:443`, `apps/desktop/src-tauri/src/services/index.rs:313`, `apps/desktop/src-tauri/src/services/notes.rs:421` | A racing rename can persist an empty document in `DocCache`. The builder samples the cache key before opening the file, treats a failed read as empty content, and then stats the path again to construct `NoteMeta`. The generation check rejects the raced snapshot but leaves the document cache populated. | On a cache miss, rename a tagged note away after the first stat and back after the read fails but before the second stat. The original file keeps its mtime and size. Even if both renames invalidate the snapshot, the retry hits the poisoned entry and installs a snapshot missing the note’s tags and snippet. Each later rebuild does zero reads for that note until its key changes or the entry is evicted. A full build after the renames reads the original content. | fixed (a failed read, or a file that changed between stat and read, is not cached; test a_failed_read_is_not_cached) |
+| R2 | major | `apps/desktop/src-tauri/src/services/index.rs:291`, `apps/desktop/src-tauri/src/services/index.rs:301`, `apps/desktop/src-tauri/src/services/index.rs:324`, `vault/wiki/concurrency-safety.md:40`, `openspec/changes/p1-incremental-tag-index/specs/index/spec.md:22` | The mutex serializes scans, but waiting readers can only reuse a published snapshot. Under sustained invalidation, each request independently exhausts its retry budget. The spec and wiki promise sharing without qualifying it on successful publication. | Four readers miss in a 10,000-note vault and a writer invalidates during every scan. The readers can collectively run 12 serialized walks and roughly 120,000 file metadata checks before all four return. The work is O(readers × attempts × files), even when only one note changes per attempt. | fixed in docs (single-flight is now stated as "while no write races the build"); rescans after a race re-read only changed files, so the remaining cost is stat-only |
+| R3 | minor | `apps/desktop/src-tauri/src/services/index.rs:59`, `apps/desktop/src-tauri/src/services/index.rs:417`, `apps/desktop/src-tauri/src/services/index.rs:427`, `apps/desktop/src-tauri/src/services/index.rs:334`, `apps/desktop/src-tauri/src/lib.rs:226` | The cache and current snapshot each own a deep copy of every indexed document. Invalidation drops the snapshot and leaves the cache resident. The app-managed map retains slots for every vault it has indexed. | Opening several 10,000-note vaults in one app session retains a cache and snapshot for each untouched vault, including duplicated strings and tag vectors. Resident memory scales with the total indexed payload across all visited vaults. An autosave-triggered rebuild also deep-clones O(vault indexed payload) even when it reads only one changed note. | partly fixed (the cache indexes into the last built snapshot instead of holding its own copies, so documents are resident once; per-vault slots for other vaults opened in one session are still kept — pre-existing, accepted) |
+
+## Not checked
+
+- The supplied `pnpm check` result reported 917 frontend and 588 Rust tests passing. I did not rerun the suite, reproduce the race at runtime, or measure memory and latency.
+- Review scope excluded `collect_taggable_files`, the two `symlinked_notes_folder_*` tests, unrelated working-tree changes, and wiki edits outside the Tag index bullet. Commit checks for `architecture.md` were outside the packet.
