@@ -568,6 +568,11 @@ pub fn canonicalize_lenient(path: &Path) -> Option<PathBuf> {
                 return Some(c);
             }
             Err(_) => {
+                // A link that exists but can't be resolved (dangling) is
+                // not a missing component: it may point anywhere.
+                if std::fs::symlink_metadata(existing).is_ok_and(|m| m.file_type().is_symlink()) {
+                    return None;
+                }
                 tail.push(existing.file_name()?);
                 existing = existing.parent()?;
             }
@@ -689,6 +694,25 @@ pub fn avoid_windows_reserved(stem: String) -> String {
     } else {
         stem
     }
+}
+
+/// [`collect_md_files`] for a folder of the vault: nothing when `dir`
+/// resolves (e.g. is itself a symlink) outside `vault_root`, so files from
+/// elsewhere never reach the index. Paths keep the lexical `dir` prefix.
+pub fn collect_vault_md_files(vault_root: &Path, dir: &Path) -> Result<Vec<PathBuf>, AppError> {
+    if is_inside_vault(vault_root, dir) {
+        collect_md_files(dir)
+    } else {
+        Ok(Vec::new())
+    }
+}
+
+/// `path` resolves (symlinks followed) to `vault_root` or below it.
+pub fn is_inside_vault(vault_root: &Path, path: &Path) -> bool {
+    matches!(
+        (canonicalize_lenient(vault_root), canonicalize_lenient(path)),
+        (Some(root), Some(real)) if real.starts_with(&root)
+    )
 }
 
 /// Recursively collect every `*.md` path under `dir`. Missing directories

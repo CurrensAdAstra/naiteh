@@ -90,7 +90,7 @@ fn notes_list_walk(vault_root: &Path, rel_dir: Option<&str>) -> Result<Vec<NoteM
         Some(rel) => notes::resolve_in_vault(vault_root, rel)?,
         None => vault_root.join("notes"),
     };
-    let files = notes::collect_md_files(&scan_root)?;
+    let files = notes::collect_vault_md_files(vault_root, &scan_root)?;
     let mut metas: Vec<NoteMeta> = files
         .iter()
         .filter_map(|p| notes::read_note_meta(vault_root, p).ok())
@@ -335,7 +335,7 @@ pub async fn notes_list_dirs(
 fn notes_list_dirs_impl(vault_root: &Path) -> Result<Vec<String>, AppError> {
     let root = vault_root.join("notes");
     let mut out = Vec::new();
-    if root.is_dir() {
+    if root.is_dir() && notes::is_inside_vault(vault_root, &root) {
         collect_dirs(vault_root, &root, &mut out)?;
     }
     out.sort();
@@ -1102,5 +1102,15 @@ mod tests {
             // Front matter is exactly one title line.
             assert_eq!(content.matches('\n').count(), 4, "{content:?}");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn list_dirs_ignores_a_notes_folder_linked_outside() {
+        let vault = tempdir().unwrap();
+        let outside = tempdir().unwrap();
+        std::fs::create_dir(outside.path().join("private")).unwrap();
+        std::os::unix::fs::symlink(outside.path(), vault.path().join("notes")).unwrap();
+        assert!(notes_list_dirs_impl(vault.path()).unwrap().is_empty());
     }
 }

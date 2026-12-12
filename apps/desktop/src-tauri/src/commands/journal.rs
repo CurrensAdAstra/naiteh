@@ -79,14 +79,16 @@ pub async fn quick_list(
 
 fn quick_list_impl(vault_root: &Path, limit: u32) -> Result<Vec<NoteMeta>, AppError> {
     let inbox = vault_root.join("notes").join(INBOX_DIR);
-    if !inbox.is_dir() {
+    if !inbox.is_dir() || !notes::is_inside_vault(vault_root, &inbox) {
         return Ok(Vec::new());
     }
     let mut entries: Vec<NoteMeta> = Vec::new();
     for entry in std::fs::read_dir(&inbox)? {
         let entry = entry?;
         let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) != Some("md") {
+        // `file_type` does not follow links: a linked note may be outside.
+        if path.extension().and_then(|e| e.to_str()) != Some("md") || !entry.file_type()?.is_file()
+        {
             continue;
         }
         if let Ok(meta) = notes::read_note_meta(vault_root, &path) {
@@ -241,7 +243,9 @@ fn journal_month_meta_impl(
     for entry in std::fs::read_dir(&dir)? {
         let entry = entry?;
         let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) != Some("md") {
+        // `file_type` does not follow links: a linked day may be outside.
+        if path.extension().and_then(|e| e.to_str()) != Some("md") || !entry.file_type()?.is_file()
+        {
             continue;
         }
         let stem = path
@@ -844,5 +848,43 @@ mod tests {
         .unwrap();
         let pinned = pinned(vault.path());
         assert!(pinned.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn quick_list_and_month_meta_ignore_links_to_outside_files() {
+        let vault = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        fsx::atomic_write(&outside.path().join("x.md"), b"# Secret title\nsecret").unwrap();
+        // A real inbox holding a symlinked note.
+        std::fs::create_dir_all(vault.path().join("notes/_inbox")).unwrap();
+        std::os::unix::fs::symlink(
+            outside.path().join("x.md"),
+            vault.path().join("notes/_inbox/2026-05-09T10-00-00.md"),
+        )
+        .unwrap();
+        assert!(quick_list_impl(vault.path(), 50).unwrap().is_empty());
+        // A real month folder holding a symlinked day.
+        std::fs::create_dir_all(vault.path().join("journal/2026/05")).unwrap();
+        std::os::unix::fs::symlink(
+            outside.path().join("x.md"),
+            vault.path().join("journal/2026/05/2026-05-09.md"),
+        )
+        .unwrap();
+        assert!(journal_month_meta_impl(vault.path(), 2026, 5)
+            .unwrap()
+            .iter()
+            .all(|d| d.title.is_none() && d.snippet.is_none()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn quick_list_ignores_an_inbox_linked_outside() {
+        let vault = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        fsx::atomic_write(&outside.path().join("x.md"), b"# Secret").unwrap();
+        std::fs::create_dir_all(vault.path().join("notes")).unwrap();
+        std::os::unix::fs::symlink(outside.path(), vault.path().join("notes/_inbox")).unwrap();
+        assert!(quick_list_impl(vault.path(), 50).unwrap().is_empty());
     }
 }

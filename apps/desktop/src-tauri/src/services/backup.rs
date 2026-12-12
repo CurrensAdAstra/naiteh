@@ -1007,11 +1007,33 @@ impl LocalDirFs {
         Self { root }
     }
 
+    /// `rel` under the target folder. Refuses a path that — or whose
+    /// parent folder — resolves (through a symlink in its existing part, or
+    /// a dangling link) outside the folder; the folder itself may be a
+    /// symlink. Returns the lexical path.
     fn abs(&self, rel: &str) -> Result<PathBuf, AppError> {
         let rel = safe_rel(rel)?;
         let mut p = self.root.clone();
         for part in rel.split('/') {
             p.push(part);
+        }
+        // Both the entry and the folder holding it: a write, rename or
+        // delete changes the parent's directory entry, which must not be
+        // outside even when the leaf links back inside.
+        let inside = match (
+            notes::canonicalize_lenient(&self.root),
+            notes::canonicalize_lenient(&p),
+            p.parent().and_then(notes::canonicalize_lenient),
+        ) {
+            (Some(root), Some(real), Some(parent)) => {
+                real.starts_with(&root) && real != root && parent.starts_with(&root)
+            }
+            _ => false,
+        };
+        if !inside {
+            return Err(AppError::InvalidPath(format!(
+                "path escapes the backup folder: {rel}"
+            )));
         }
         Ok(p)
     }
@@ -2620,6 +2642,101 @@ mod tests {
         );
         let m = load_manifest(&remote).unwrap();
         assert_eq!(m.files["notes/c.md"].hash, old_hash);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn folder_target_refuses_paths_that_escape_through_a_symlink() {
+        let target = tempdir().unwrap();
+        let outside = tempdir().unwrap();
+        std::fs::write(outside.path().join("a.md"), "secret").unwrap();
+        std::os::unix::fs::symlink(outside.path(), target.path().join("notes")).unwrap();
+        let fs = LocalDirFs::new(target.path().to_path_buf());
+        assert!(matches!(
+            fs.read("notes/a.md"),
+            Err(AppError::InvalidPath(_))
+        ));
+        assert!(matches!(
+            fs.write_atomic("notes/b.md", b"x"),
+            Err(AppError::InvalidPath(_))
+        ));
+        assert!(!outside.path().join("b.md").exists());
+        assert!(matches!(
+            fs.remove("notes/a.md"),
+            Err(AppError::InvalidPath(_))
+        ));
+        assert!(matches!(
+            fs.rename("notes/a.md", "moved.md"),
+            Err(AppError::InvalidPath(_))
+        ));
+        assert_eq!(
+            std::fs::read_to_string(outside.path().join("a.md")).unwrap(),
+            "secret"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn folder_target_refuses_an_outside_parent_even_when_the_leaf_links_back() {
+        let target = tempdir().unwrap();
+        let outside = tempdir().unwrap();
+        std::fs::write(target.path().join("inside.md"), "in").unwrap();
+        std::os::unix::fs::symlink(outside.path(), target.path().join("out")).unwrap();
+        // out/back.md (outside) -> inside.md (inside): the leaf resolves inside.
+        std::os::unix::fs::symlink(
+            target.path().join("inside.md"),
+            outside.path().join("back.md"),
+        )
+        .unwrap();
+        let fs = LocalDirFs::new(target.path().to_path_buf());
+        assert!(matches!(
+            fs.write_atomic("out/back.md", b"x"),
+            Err(AppError::InvalidPath(_))
+        ));
+        assert!(matches!(
+            fs.remove("out/back.md"),
+            Err(AppError::InvalidPath(_))
+        ));
+        assert!(std::fs::symlink_metadata(outside.path().join("back.md"))
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(
+            std::fs::read_to_string(target.path().join("inside.md")).unwrap(),
+            "in"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn folder_target_refuses_a_dangling_link_to_outside() {
+        let target = tempdir().unwrap();
+        let outside = tempdir().unwrap();
+        std::os::unix::fs::symlink(outside.path().join("absent.md"), target.path().join("a.md"))
+            .unwrap();
+        let fs = LocalDirFs::new(target.path().to_path_buf());
+        assert!(matches!(fs.read("a.md"), Err(AppError::InvalidPath(_))));
+        assert!(matches!(
+            fs.write_atomic("a.md", b"x"),
+            Err(AppError::InvalidPath(_))
+        ));
+        assert!(!outside.path().join("absent.md").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn folder_target_may_itself_be_a_symlink_and_may_hold_inner_links() {
+        let real = tempdir().unwrap();
+        let links = tempdir().unwrap();
+        let root = links.path().join("target");
+        std::os::unix::fs::symlink(real.path(), &root).unwrap();
+        std::fs::create_dir(real.path().join("dir")).unwrap();
+        std::os::unix::fs::symlink(real.path().join("dir"), real.path().join("alias")).unwrap();
+        let fs = LocalDirFs::new(root);
+        fs.write_atomic("a.md", b"A").unwrap();
+        fs.write_atomic("alias/b.md", b"B").unwrap();
+        assert_eq!(fs.read("a.md").unwrap().as_deref(), Some(&b"A"[..]));
+        assert_eq!(std::fs::read(real.path().join("dir/b.md")).unwrap(), b"B");
     }
 
     #[cfg(unix)]

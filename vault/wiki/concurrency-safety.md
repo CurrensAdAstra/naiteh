@@ -121,6 +121,19 @@ pinned: false
   which canonicalizes the deepest existing ancestor and refuses anything escaping
   the vault, including via a symlink committed by a malicious synced remote. It
   also refuses any `.git` path component (case-insensitive; `GIT~N` on Windows).
+  Folder listings (`notes/`, `journal/` for the index, the `notes_list`
+  walk, `notes_list_dirs`, `quick_list`'s `notes/_inbox`, chat note lookup)
+  list nothing when the folder itself resolves outside the vault (e.g.
+  `notes` is a symlink to elsewhere); symlinks below it — including linked
+  `.md` files in the inbox or a journal month — are never followed. A
+  dangling symlink is never treated as a missing path. A watcher event for a
+  vault path that no longer resolves inside the vault (a note replaced by a
+  link to elsewhere) is not reported but still invalidates the index, so
+  search stops reading it. A **folder backup
+  target** (Drive folder) applies the same check to every read, write,
+  rename and delete, for the entry and its parent folder: a path that
+  resolves outside the target folder is refused (`InvalidPath`), though the
+  folder itself may be a symlink.
   Containment is only meaningful because the vault **root** is itself validated
   when chosen — never a filesystem root, the home folder, or a system / app-data
   location (see [Vault & Data](vault-and-data.md#where-a-vault-may-live)).
