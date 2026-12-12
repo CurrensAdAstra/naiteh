@@ -43,6 +43,8 @@ pub struct BackupRunResult {
     pub trashed: usize,
     pub unchanged: usize,
     pub bytes: u64,
+    /// Vault files that could not be read; their backups were kept.
+    pub skipped: usize,
     pub duration_ms: u64,
     pub error: Option<String>,
 }
@@ -414,6 +416,7 @@ async fn run_one(
             trashed: o.trashed,
             unchanged: o.unchanged,
             bytes: o.bytes,
+            skipped: o.skipped,
             duration_ms: started.elapsed().as_millis() as u64,
             error: None,
         },
@@ -423,6 +426,7 @@ async fn run_one(
             trashed: 0,
             unchanged: 0,
             bytes: 0,
+            skipped: 0,
             duration_ms: started.elapsed().as_millis() as u64,
             error: Some(e.to_string()),
         },
@@ -485,6 +489,7 @@ pub async fn backup_run(
                         trashed: 0,
                         unchanged: 0,
                         bytes: 0,
+                        skipped: 0,
                         duration_ms: 0,
                         error: Some(e.to_string()),
                     }),

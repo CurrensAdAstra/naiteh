@@ -60,7 +60,11 @@ names (the ones the vault watcher ignores) is compared by SHA-256 against the
 target's `.naiteh-backup/manifest.json`; new and changed files are uploaded
 (temp file + rename), and files deleted from the vault are **moved** to
 `.naiteh-backup/trash/<UTC stamp>/` on the target, so backup data is never
-deleted. Conflict sidecars are user data and are copied. The manifest records
+deleted. Only files that are really gone from the vault are trashed: a file or
+folder that exists but cannot be read (permission denied, a sharing violation)
+keeps its backup copy and manifest entry, and the run reports it as `skipped`
+(a run with only skipped items still succeeds). Conflict sidecars are user data
+and are copied. The manifest records
 which vault it mirrors; a run from a different vault is refused. Runs are
 manual or automatic (per target `autoBackup`, every `intervalMinutes` ≥ 5,
 only while app access is unlocked and when the vault changed since the last

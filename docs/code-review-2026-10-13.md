@@ -309,10 +309,11 @@ per-vault 락, `expected_version` → `StaleWrite`, `resolve_in_vault`, 인덱�
   대상 폴더 안에 심링크가 있으면(다른 머신에서 동기화된) `backup_read_file`이 그것을
   통과해 읽고, `run_backup`이 그것을 통과해 씀. 앱 자신의 위협 모델(`resolve_in_vault`가
   존재하는 이유)과 모순. `canonicalize_lenient` 재사용으로 저렴하게 수정 가능.
-- [ ] **B-M2. 일시적으로 읽을 수 없는 로컬 파일이 "삭제"로 오판되어 원격 사본을 휴지통행**
+- [x] **B-M2. 일시적으로 읽을 수 없는 로컬 파일이 "삭제"로 오판되어 원격 사본을 휴지통행**
   `services/backup.rs:499-501`(읽기 실패 `continue`) → `plan`이 삭제로 분류(`:530-535`)
   → 원격 사본 trash(`:721-727`). 실행은 "성공" 보고. `NotFound`(→ trash)와 다른 IO
   오류(→ 건너뛰기+표시)를 구분해야 함. 업로드 루프(`:703`)도 같은 무음 스킵.
+  → 2026-11-26 OpenSpec `b-m2-backup-read-errors`로 수정(`skipped` 보고, 보호 경로는 trash 제외).
 - [ ] **B-M3. 자동 백업 실패가 변경 신호를 삼켜 다음 편집까지 재시도 없음**
   `commands/backup.rs:381` — `record_run_start`가 연결 전에 세대를 기록,
   `is_due`가 `vault_changed`까지 요구(`backup.rs:1041-1046`). T시점 변경 → 백업 실패 →

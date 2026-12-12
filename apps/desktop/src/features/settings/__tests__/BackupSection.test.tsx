@@ -346,8 +346,8 @@ describe("BackupSection", () => {
 
     await act(async () => {
       resolveRun([
-        { targetId: "d1", uploaded: 3, trashed: 1, unchanged: 116, bytes: 9, durationMs: 5, error: null },
-        { targetId: "s1", uploaded: 2, trashed: 0, unchanged: 118, bytes: 9, durationMs: 5, error: null },
+        { targetId: "d1", uploaded: 3, trashed: 1, unchanged: 116, bytes: 9, durationMs: 5, skipped: 0, error: null },
+        { targetId: "s1", uploaded: 2, trashed: 0, unchanged: 118, bytes: 9, durationMs: 5, skipped: 0, error: null },
       ]);
       await Promise.resolve();
     });
@@ -360,13 +360,37 @@ describe("BackupSection", () => {
 
   it("backs up a single target and surfaces its error", async () => {
     (backupRun as Mock).mockResolvedValue([
-      { targetId: "s1", uploaded: 0, trashed: 0, unchanged: 0, bytes: 0, durationMs: 1, error: "auth failed" },
+      { targetId: "s1", uploaded: 0, trashed: 0, unchanged: 0, bytes: 0, durationMs: 1, skipped: 0, error: "auth failed" },
     ]);
     render(<BackupSection />);
     fireEvent.click(await screen.findByTestId("backup-run-s1"));
     expect(backupRun).toHaveBeenCalledWith("s1");
     expect(await screen.findByTestId("backup-run-error")).toHaveTextContent("NAS: auth failed");
     expect(screen.getByTestId("backup-result-s1")).toHaveTextContent("Failed: auth failed");
+  });
+
+  it("shows the skipped (unreadable) count when a run skipped files", async () => {
+    (backupRun as Mock).mockResolvedValue([
+      { targetId: "s1", uploaded: 2, trashed: 0, unchanged: 5, bytes: 9, durationMs: 1, skipped: 1, error: null },
+    ]);
+    render(<BackupSection />);
+    fireEvent.click(await screen.findByTestId("backup-run-s1"));
+    expect(await screen.findByTestId("backup-result-s1")).toHaveTextContent(
+      "2 uploaded, 0 moved to trash, 5 unchanged, 1 skipped (unreadable)",
+    );
+    expect(screen.getByTestId("backup-summary")).toHaveTextContent("1 skipped (unreadable)");
+  });
+
+  it("does not mention skipped files when a run skipped none", async () => {
+    (backupRun as Mock).mockResolvedValue([
+      { targetId: "s1", uploaded: 2, trashed: 0, unchanged: 5, bytes: 9, durationMs: 1, skipped: 0, error: null },
+    ]);
+    render(<BackupSection />);
+    fireEvent.click(await screen.findByTestId("backup-run-s1"));
+    const row = await screen.findByTestId("backup-result-s1");
+    expect(row).toHaveTextContent("2 uploaded, 0 moved to trash, 5 unchanged");
+    expect(row).not.toHaveTextContent(/skipped/);
+    expect(screen.getByTestId("backup-summary")).not.toHaveTextContent(/skipped/);
   });
 
   it("Compare copies closes settings and opens the compare view", async () => {

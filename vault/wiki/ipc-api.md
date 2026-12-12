@@ -688,7 +688,8 @@ BackupTarget { id, kind: "drive" | "sftp", name, enabled, autoBackup: bool,
   drive?: { folder: string },
   sftp?: { host, port, username, authMethod: "password" | "key", keyPath: string | null,
            hasPassword: bool, hasPassphrase: bool, remoteDir, hostKeyFingerprint: string | null } }
-BackupRunResult { targetId, uploaded, trashed, unchanged, bytes, durationMs, error: string | null }
+BackupRunResult { targetId, uploaded, trashed, unchanged, bytes, skipped, durationMs, error: string | null }
+// skipped: vault files/folders that exist but could not be read (their backup copies are kept)
 CompareReport { generatedAt, sources: [{ id: "local" | <targetId>, name, kind, ok, error, fileCount }],
   rows: [{ relPath, entries: { [sourceId]: { size, hash, mtime: number | null } | null },
            status: "same" | "differs" | "missing" }] }
