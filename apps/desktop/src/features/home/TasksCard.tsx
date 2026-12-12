@@ -4,7 +4,7 @@ import { useId, useMemo, useState, type FormEvent } from "react";
 import { openDocument } from "../../lib/openDocument";
 import { formatAppError, type TaskItem, type TaskList } from "../../lib/types";
 import { useEditorStore } from "../../state/editorStore";
-import { addTaskToScratchpad, toggleTask } from "./taskActions";
+import { toggleTask, tryAddTask } from "./taskActions";
 import { dueLabel, groupTasks, journalDateFor } from "./taskGroups";
 import styles from "./HomeDashboard.module.css";
 
@@ -34,6 +34,16 @@ export function TasksCard({ tasks, items, error, today, onRefresh }: Props) {
   const [draft, setDraft] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
+  // Groups showing every item instead of the first GROUP_LIMIT.
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+
+  function toggleExpanded(title: string) {
+    setExpanded((s) => {
+      const next = new Set(s);
+      if (!next.delete(title)) next.add(title);
+      return next;
+    });
+  }
   const scratchpadReady = useEditorStore((s) => s.view !== null && s.open?.source.kind === "journal" && s.open.source.date === today);
   const headingId = useId();
 
@@ -70,8 +80,15 @@ export function TasksCard({ tasks, items, error, today, onRefresh }: Props) {
   function submit(event: FormEvent) {
     event.preventDefault();
     if (draft.trim() === "") return;
-    if (addTaskToScratchpad(draft, today)) setDraft("");
-    else setNotice("Today’s scratchpad isn’t open yet — try again in a moment.");
+    const result = tryAddTask(draft, today);
+    if (result === "added") {
+      setDraft("");
+      setNotice(null);
+    } else if (result === "in-code") {
+      setNotice("Today’s scratchpad ends inside an open code block — close the code block first.");
+    } else if (result === "unavailable") {
+      setNotice("Today’s scratchpad isn’t open yet — try again in a moment.");
+    }
   }
 
   async function open(item: TaskItem) {
@@ -136,7 +153,7 @@ export function TasksCard({ tasks, items, error, today, onRefresh }: Props) {
                 {section.title} <span aria-hidden="true">{section.items.length.toLocaleString()}</span>
               </h3>
               <ul className={styles.taskList}>
-                {section.items.slice(0, GROUP_LIMIT).map((item, index) => {
+                {(expanded.has(section.title) ? section.items : section.items.slice(0, GROUP_LIMIT)).map((item, index) => {
                   const key = keyOf(item);
                   // Ids must not contain spaces (aria-labelledby is a list).
                   const textId = `${headingId}-${section.title.replace(/\s+/g, "")}-${index}`;
@@ -166,7 +183,9 @@ export function TasksCard({ tasks, items, error, today, onRefresh }: Props) {
                 })}
               </ul>
               {section.items.length > GROUP_LIMIT && (
-                <p className={styles.muted}>+{(section.items.length - GROUP_LIMIT).toLocaleString()} more</p>
+                <button type="button" className={styles.moreButton} onClick={() => toggleExpanded(section.title)}>
+                  {expanded.has(section.title) ? "Show fewer" : `Show all ${section.items.length.toLocaleString()}`}
+                </button>
               )}
             </div>
           ))

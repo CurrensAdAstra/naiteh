@@ -76,6 +76,24 @@
   font-size: 12px;
 }
 
+.moreButton {
+  margin: 4px 8px 8px;
+  padding: 4px 8px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.moreButton:hover,
+.moreButton:focus-visible {
+  background: color-mix(in srgb, var(--color-text-primary) 6%, transparent);
+  color: var(--color-text-primary);
+}
+
 .notice,
 .errorText {
   margin: 0 18px 10px;

@@ -12,7 +12,7 @@ import type { NoteDocument, TaskItem } from "../../../lib/types";
 import { useEditorStore } from "../../../state/editorStore";
 import { useVaultStore } from "../../../state/vaultStore";
 import { todayLocal } from "../../calendar/dateUtils";
-import { addTaskToScratchpad, toggleTask } from "../taskActions";
+import { addTaskToScratchpad, quickAddBlocker, toggleTask } from "../taskActions";
 
 // jsdom layout shims CodeMirror needs.
 if (typeof Range.prototype.getClientRects !== "function") {
@@ -129,6 +129,12 @@ describe("toggleTask in a document that is not open", () => {
     expect(notesWrite).toHaveBeenCalledWith("notes/a.md", "# A\n\n- [x] buy milk\n- [x] call mom\n", "ver-7", "/v");
     expect(journalSave).not.toHaveBeenCalled();
     expect(otherView.state.doc.toString()).toBe("- [ ] buy milk\n");
+  });
+
+  it("returns moved and writes nothing when the line is now inside a code fence (Codex R2)", async () => {
+    vi.mocked(notesRead).mockResolvedValue({ content: "# A\n```\n- [ ] buy milk\n```\n", version: "ver-7" });
+    await expect(toggleTask(BUY_MILK)).resolves.toBe("moved");
+    expect(notesWrite).not.toHaveBeenCalled();
   });
 
   it("uses the disk path when the open document has no live view", async () => {
@@ -274,5 +280,18 @@ describe("addTaskToScratchpad", () => {
     useEditorStore.getState().openJournal(today, journalRelPathFor(today), "Daily", "v1");
     expect(addTaskToScratchpad("task")).toBe(false);
     expectNoIpc();
+  });
+
+  it("adds nothing when the scratchpad ends inside an open code fence (Codex R5)", () => {
+    const view = openScratchpad("Notes\n```js\nconst a = 1;");
+    expect(quickAddBlocker()).toBe("in-code");
+    expect(addTaskToScratchpad("pay rent")).toBe(false);
+    expect(view.state.doc.toString()).toBe("Notes\n```js\nconst a = 1;");
+  });
+
+  it("reports why quick add is not possible", () => {
+    expect(quickAddBlocker()).toBe("unavailable");
+    openScratchpad("Notes\n```\ncode\n```\n");
+    expect(quickAddBlocker()).toBeNull();
   });
 });
