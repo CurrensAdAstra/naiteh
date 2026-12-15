@@ -862,6 +862,67 @@ Import behaviour (`services/evernote/`):
   `index-2.md`) so it can never overwrite the note body. Dropped resources
   (e.g. ink) become per-note `warnings`.
 
+
+## Supernote
+
+Read-only viewer and import for Ratta Supernote `.note` handwriting files
+(`services/supernote/`, `commands/supernote.rs`). The webview never names a
+file: files are chosen with the backend's native picker, and the viewer talks
+about its file through a `docId`.
+
+```rust
+supernote_open() -> Result<SupernoteDoc, AppError>
+// native single-file .note picker → parse → becomes the one open document
+supernote_page(doc_id: u64, page: u32) -> Result<String, AppError>
+// page (0-based) as "data:image/png;base64,…" (8-bit greyscale, device resolution)
+supernote_close(doc_id: u64) -> Result<(), AppError>
+// releases the open document; a stale id is ignored
+supernote_import(doc_id: Option<u64>) -> Result<SupernoteImportReport, AppError>
+// None → native multi-file .note picker; Some → the viewer's open document
+// → notes/supernote/<slug>/index.md with page-NNN.png alongside
+```
+
+- **Errors.** A dismissed picker is `Cancelled`. A file that is not a `.note`
+  file (wrong signature, a `.mark` annotation file, a pre-2020 format) or is
+  malformed (an address or length outside the file, a metadata block over
+  1 MiB or more than 16 MiB of metadata in total, no pages, more than 5000
+  pages, two pages sharing a number or a block, larger than 512 MiB) is
+  `Validation`.
+  An unknown / replaced `docId` or a page out of range is `NotFound`.
+- **Open document.** Managed state `SupernoteSession` holds at most one
+  parsed file (its bytes stay in memory); `supernote_open` replaces it and
+  `auth_lock` drops it. Pages are rendered from memory, so the path is read
+  once. The viewer also closes it when it unmounts.
+- **Rendering.** A page is its visible layers (`BGLAYER`, `MAINLAYER`,
+  `LAYER1`–`LAYER3`; order from `LAYERSEQ`, visibility from `LAYERINFO`)
+  composited bottom to top on white. Size is fixed by the device: 1404×1872,
+  or 1920×2560 for `APPLY_EQUIPMENT:N5`, swapped for a horizontal page. A
+  damaged layer bitmap is clipped / left incomplete, never an error.
+- **Import** takes the vault mutex per file write (folder creation, each
+  page, `index.md`) and renders pages unlocked. `index.md` is written last; a
+  failure removes the new folder. A failing file is counted in `failedCount`
+  with a `<file name>: …` entry in `errors` (the title without `.note` for
+  a viewer import) and the other files still import. One import writes at
+  most 64 MiB plus eight times the source file's size; past that it stops
+  with `Validation` and removes its folder.
+  The tag index is invalidated after each imported file. Damaged or skipped
+  layers become `warnings` (`page N: …`), also written to the note's
+  `import_warnings`. The source file is never modified or copied.
+- **Progress** on the `supernote-import-progress` event, once per page (and
+  once before the first):
+
+```rust
+#[serde(rename_all = "camelCase")]
+struct ImportProgress {
+    file_index: usize, total_files: usize, file_name: String,
+    page_done: usize, page_total: usize,
+}
+```
+
+- **Audit.** The renderer logs the allow-listed action `supernote_import`.
+- Not supported: handwriting recognition, `.mark` files, `.note` files inside
+  the vault (the notes tree and index stay `.md` only).
+
 ## Events
 
 Besides the request/response commands above, the backend pushes these kinds of
@@ -980,6 +1041,8 @@ to store actions (not direct IPC):
 | `menu:new-note` | Notes panel new-note prompt (Cmd+N) |
 | `menu:new-folder` | Notes panel new-folder prompt (Cmd+Shift+N) |
 | `menu:import-evernote` | Settings modal Evernote import flow |
+| `menu:import-supernote` | File → Import from Supernote…: Settings modal Supernote import flow |
+| `menu:open-supernote` | File → Open Supernote File…: the Supernote viewer (it opens the file picker) |
 
 `ViewMode` is one of home/journal/notes/calendar/search/tags/sync. Home is the
 default landing page; its scratchpad uses `journal_open` / `journal_save` for
@@ -990,11 +1053,13 @@ the Activity Bar gear, the status-bar settings control, or the palette.
 ## Concurrency note
 
 Every IPC that mutates the vault — the `notes_*` writers, `journal_save`,
-`quick_create`, `attachments_*`, `evernote_import`, the `sync_*` commands, and
+`quick_create`, `attachments_*`, `evernote_import`, `supernote_import`, the
+`sync_*` commands, and
 the conflict-resolution commands — acquires the per-vault mutex
 (`services/vault_lock.rs`) before touching files and, when note files changed,
 invalidates the tag index on success. Two exceptions to "hold it for the whole
-command": `evernote_import` takes the lock per note, and the sync commands hold
+command": `evernote_import` takes the lock per note, `supernote_import` per
+file write (pages are rendered unlocked), and the sync commands hold
 it only for their local phases (never across the network). The vault watcher
 never takes the lock; `notes_write` / `journal_save` perform their
 `expected_version` check and the write under it, so the compare-and-write is

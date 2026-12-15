@@ -21,6 +21,7 @@ pinned: false
 | ViewMode | The active Home dashboard or feature panel (journal, notes, calendar, search, tags, sync) |
 | Timeline | Calendar mode's date-grouped list of notes/entries |
 | Clip | A web clipping: a note whose front matter has `source_url`, `clip_type`, or `imported_from: web-clipper`. Shown with a link icon and its source host on the day timeline (`docKind: "clip"`); never added to a calendar. See [Domain Model](domain-model.md#activity--timeline) |
+| Supernote notebook | A `.note` file written by a Ratta Supernote e-ink tablet. naiteh can show one read-only and import it as `notes/supernote/<slug>/index.md` with a PNG per page. See [IPC API](ipc-api.md#supernote) |
 | Day timeline | Calendar mode's hour grid for one day: subscribed calendar events plus local markers for the day's notes, clips and journal entry, placed at their `created` time (else mtime). Toggle "Show notes & clips" |
 | On the Agenda | The pinned area at the top of the calendar timeline |
 | AI chat | naiteh's opt-in AI feature: chat inside a note, ported from the chatgpt-md Obsidian plugin (MIT). View ▸ Chat (Cmd+J) sends the note's conversation to the model and appends the reply. See [Domain Model](domain-model.md#chat-note) |

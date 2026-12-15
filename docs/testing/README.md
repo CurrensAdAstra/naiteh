@@ -53,7 +53,7 @@ Priorities for new tests when these areas change. Source:
 
 | Area | Gap |
 |---|---|
-| Rust commands | no tests in `commands/{attachments,auth,backup,evernote,workspace}.rs`; `commands/sync.rs` has 2 |
+| Rust commands | no tests in `commands/{attachments,auth,backup,evernote,supernote,workspace}.rs`; `commands/sync.rs` has 2 |
 | Rust services | `backup_sftp.rs` 1 test; `credentials.rs` covers the in-memory store only (real keychain unverified) |
 | Frontend state | no tests for `syncStore`, `vaultStore`, `vaultContentStore`, `backupStore`, `calendarStore` |
 | Frontend UI | `features/chat/*`, `backup/TargetDialogs.tsx`, `calendar/{CalendarSources,AgendaView}.tsx`, most `settings/sections/*`, `notes/CreateItemDialog.tsx` |

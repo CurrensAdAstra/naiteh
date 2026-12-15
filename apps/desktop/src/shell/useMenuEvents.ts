@@ -43,6 +43,8 @@ function isViewMode(value: unknown): value is ViewMode {
  *   - `menu:new-note` / `menu:new-folder` → Notes panel prompts (Cmd+N /
  *     Shift+Cmd+N)
  *   - `menu:import-evernote` → Settings import flow
+ *   - `menu:import-supernote` → Settings import flow (Supernote)
+ *   - `menu:open-supernote` → Supernote viewer (file picker)
  */
 export function useMenuEvents(): void {
   useEffect(() => {
@@ -67,6 +69,8 @@ export function useMenuEvents(): void {
       listen("menu:new-note", whenAccessible(() => ui().requestNewNote())),
       listen("menu:new-folder", whenAccessible(() => ui().requestNewFolder())),
       listen("menu:import-evernote", whenAccessible(() => ui().requestEvernoteImport())),
+      listen("menu:import-supernote", whenAccessible(() => ui().requestSupernoteImport())),
+      listen("menu:open-supernote", whenAccessible(() => ui().requestSupernoteOpen())),
     ];
     return () => {
       for (const sub of subscriptions) void sub.then((un) => un());

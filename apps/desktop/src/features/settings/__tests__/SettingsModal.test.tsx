@@ -45,6 +45,10 @@ vi.mock("../../../lib/api/evernote", () => ({
     .fn()
     .mockResolvedValue(() => {}),
 }));
+vi.mock("../../../lib/api/supernote", () => ({
+  supernoteImport: vi.fn(),
+  listenSupernoteImportProgress: vi.fn().mockResolvedValue(() => {}),
+}));
 vi.mock("../../../lib/api/notes", () => ({
   notesWrite: vi.fn(),
 }));
@@ -57,6 +61,7 @@ import {
   evernoteImport,
   listenEvernoteImportProgress,
 } from "../../../lib/api/evernote";
+import { supernoteImport } from "../../../lib/api/supernote";
 import { aiListModels } from "../../../lib/api/ai";
 import { notesWrite } from "../../../lib/api/notes";
 import {
@@ -683,6 +688,89 @@ describe("SettingsModal", () => {
       await user.click(screen.getByTestId("ai-save-model"));
       expect(await screen.findByTestId("ai-settings-error")).toHaveTextContent(/model ID for Ollama/);
       expect(mockedSetAi).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("supernote import", () => {
+    const mockedSupernoteImport = vi.mocked(supernoteImport);
+    beforeEach(() => {
+      mockedSupernoteImport.mockReset();
+      useUIStore.setState({ supernoteViewerOpen: false });
+    });
+
+    it("imports chosen .note files and shows the summary", async () => {
+      mockedSupernoteImport.mockResolvedValue({
+        importedCount: 1,
+        failedCount: 1,
+        notes: [
+          {
+            sourceTitle: "Meeting 12",
+            relPath: "notes/supernote/meeting-12/index.md",
+            pageCount: 2,
+            warnings: ["page 2: layer MAINLAYER is damaged; part of it may be missing"],
+          },
+        ],
+        errors: ["bad.note: this is not a Supernote note file"],
+      });
+      const user = userEvent.setup();
+      render(<SettingsModal />);
+      await gotoSection(user, "import");
+      await user.click(await screen.findByTestId("supernote-import-button"));
+      await waitFor(() => expect(mockedSupernoteImport).toHaveBeenCalledWith(null));
+      const summary = await screen.findByTestId("supernote-import-summary");
+      expect(summary).toHaveTextContent("Imported 1 notebook, 1 failed");
+      expect(summary).toHaveTextContent("bad.note: this is not a Supernote note file");
+      expect(summary).toHaveTextContent("1 notebook has import warnings");
+    });
+
+    it("ignores a second request while an import is running (code review R5)", async () => {
+      let finish: (r: Awaited<ReturnType<typeof supernoteImport>>) => void = () => {};
+      mockedSupernoteImport.mockReturnValue(new Promise((r) => (finish = r)));
+      const user = userEvent.setup();
+      render(<SettingsModal />);
+      await gotoSection(user, "import");
+      await user.click(await screen.findByTestId("supernote-import-button"));
+      await waitFor(() => expect(mockedSupernoteImport).toHaveBeenCalledTimes(1));
+      act(() => useUIStore.setState({ pendingAction: "supernoteImport" }));
+      await waitFor(() => expect(useUIStore.getState().pendingAction).toBeNull());
+      expect(mockedSupernoteImport).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        finish({ importedCount: 0, failedCount: 0, notes: [], errors: [] });
+      });
+    });
+
+    it("a dismissed picker shows neither a summary nor an error", async () => {
+      mockedSupernoteImport.mockRejectedValue({ kind: "Cancelled", message: "Cancelled" });
+      const user = userEvent.setup();
+      render(<SettingsModal />);
+      await gotoSection(user, "import");
+      await user.click(await screen.findByTestId("supernote-import-button"));
+      await waitFor(() => expect(mockedSupernoteImport).toHaveBeenCalled());
+      expect(screen.queryByTestId("supernote-import-summary")).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+
+    it("the File menu request runs the import once", async () => {
+      mockedSupernoteImport.mockResolvedValue({
+        importedCount: 0,
+        failedCount: 0,
+        notes: [],
+        errors: [],
+      });
+      useUIStore.setState({ pendingAction: "supernoteImport" });
+      render(<SettingsModal />);
+      await waitFor(() => expect(mockedSupernoteImport).toHaveBeenCalled());
+      expect(mockedSupernoteImport).toHaveBeenCalledTimes(1);
+      expect(await screen.findByTestId("supernote-import-button")).toBeInTheDocument();
+    });
+
+    it("Open viewer closes Settings and opens the viewer", async () => {
+      const user = userEvent.setup();
+      render(<SettingsModal />);
+      await gotoSection(user, "import");
+      await user.click(await screen.findByTestId("supernote-open-button"));
+      expect(useUIStore.getState().supernoteViewerOpen).toBe(true);
+      expect(useUIStore.getState().settingsOpen).toBe(false);
     });
   });
 

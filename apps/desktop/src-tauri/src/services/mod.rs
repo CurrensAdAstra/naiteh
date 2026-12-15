@@ -21,6 +21,7 @@ pub mod llm;
 pub mod notes;
 pub mod own_changes;
 pub mod session;
+pub mod supernote;
 pub mod sync_state;
 pub mod tasks;
 pub mod timeline;

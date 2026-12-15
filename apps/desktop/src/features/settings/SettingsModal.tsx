@@ -10,6 +10,7 @@ import { BackupSection } from "./sections/BackupSection";
 import { EditorSection } from "./sections/EditorSection";
 import { ClippingSection } from "./sections/ClippingSection";
 import { ImportSection } from "./sections/ImportSection";
+import { SupernoteImportSection } from "./sections/SupernoteImportSection";
 import { VaultSection } from "./sections/VaultSection";
 import { useDialogFocus } from "./useDialogFocus";
 import styles from "./SettingsModal.module.css";
@@ -37,7 +38,7 @@ const NAV: readonly NavEntry[] = [
   { id: "editor", label: "Editor" },
   { id: "clipping", label: "Web Clipping" },
   { id: "ai", label: "AI" },
-  { id: "import", label: "Import from Evernote" },
+  { id: "import", label: "Import" },
   { id: "security", label: "Security" },
   { id: "audit", label: "Local Activity" },
 ];
@@ -65,7 +66,9 @@ export function SettingsModal() {
   const pendingAction = useUIStore((s) => s.pendingAction);
   const clearPendingAction = useUIStore((s) => s.clearPendingAction);
   useEffect(() => {
-    if (pendingAction === "evernoteImport") setActiveSection("import");
+    if (pendingAction === "evernoteImport" || pendingAction === "supernoteImport") {
+      setActiveSection("import");
+    }
     if (pendingAction === "showBackup") {
       setActiveSection("backup");
       clearPendingAction();
@@ -79,7 +82,12 @@ export function SettingsModal() {
     editor: <EditorSection />,
     clipping: <ClippingSection />,
     ai: <AiSection />,
-    import: <ImportSection />,
+    import: (
+      <>
+        <ImportSection />
+        <SupernoteImportSection />
+      </>
+    ),
     security: <SecuritySection />,
     audit: <AuditSection />,
   };

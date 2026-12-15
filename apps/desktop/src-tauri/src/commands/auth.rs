@@ -116,6 +116,7 @@ pub async fn auth_set_lock(
 pub async fn auth_lock(
     active: tauri::State<'_, ActiveSession>,
     operations: tauri::State<'_, AccessOperations>,
+    supernote: tauri::State<'_, crate::services::supernote::SupernoteSession>,
     token: String,
 ) -> Result<(), AppError> {
     active.require_token(&token)?;
@@ -133,6 +134,8 @@ pub async fn auth_lock(
     })
     .await?;
     active.close(&token)?;
+    // A locked app keeps no document from outside the vault in memory.
+    supernote.clear();
     // Activity-log failures must not undo or misreport a completed lock.
     let _ = fsx::run_blocking(move || auth::append_audit(&dir, "local", "app_lock", None)).await;
     Ok(())

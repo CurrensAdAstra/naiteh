@@ -60,6 +60,7 @@ pub const CLIENT_AUDIT_ACTIONS: &[&str] = &[
     "quick_note_create",
     "vault_switch",
     "evernote_import",
+    "supernote_import",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

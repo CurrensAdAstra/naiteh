@@ -193,6 +193,29 @@ export interface EvernoteImportReport {
   errors: string[];
 }
 
+/** A `.note` file open in the Supernote viewer (`supernote_open`). */
+export interface SupernoteDoc {
+  docId: number;
+  fileName: string;
+  pageCount: number;
+  pageWidth: number;
+  pageHeight: number;
+}
+
+export interface SupernoteImportedNote {
+  sourceTitle: string;
+  relPath: string;
+  pageCount: number;
+  warnings: string[];
+}
+
+export interface SupernoteImportReport {
+  importedCount: number;
+  failedCount: number;
+  notes: SupernoteImportedNote[];
+  errors: string[];
+}
+
 export interface EditorConfig {
   fontSize: number;
   lineWrapping: boolean;

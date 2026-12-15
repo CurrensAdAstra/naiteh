@@ -12,6 +12,7 @@ pub mod evernote;
 pub mod journal;
 pub mod note;
 pub mod search;
+pub mod supernote;
 pub mod sync;
 pub mod task;
 pub mod vault;
@@ -26,6 +27,7 @@ pub use journal::{
 };
 pub use note::{NoteDocument, NoteMeta, NoteWriteResult};
 pub use search::{SearchHit, TagCount};
+pub use supernote::{SupernoteDoc, SupernoteImportReport, SupernoteImportedNote};
 pub use sync::SyncStatus;
 pub use task::{TaskItem, TaskList};
 pub use vault::VaultInfo;

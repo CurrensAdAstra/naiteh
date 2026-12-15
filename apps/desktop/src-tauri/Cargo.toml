@@ -34,6 +34,8 @@ reqwest = { version = "0.13", default-features = false, features = ["json", "rus
 sha2 = "0.10"
 quick-xml = "0.36"
 base64 = "0.22"
+# Supernote page images (already in the tree through tauri).
+png = "0.17"
 md-5 = "0.10"
 argon2 = { version = "0.5", features = ["std"] }
 password-hash = { version = "0.5", features = ["getrandom"] }

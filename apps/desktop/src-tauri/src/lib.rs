@@ -6,6 +6,8 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Emitter, Runtime};
 
 const MENU_IMPORT_EVERNOTE: &str = "import_evernote";
+const MENU_OPEN_SUPERNOTE: &str = "open_supernote";
+const MENU_IMPORT_SUPERNOTE: &str = "import_supernote";
 const MENU_NEW_NOTE: &str = "new_note";
 const MENU_NEW_FOLDER: &str = "new_folder";
 const MENU_COMMAND_PALETTE: &str = "command_palette";
@@ -73,6 +75,20 @@ fn build_menu<R: Runtime>(handle: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         true,
         None::<&str>,
     )?;
+    let open_supernote = MenuItem::with_id(
+        handle,
+        MENU_OPEN_SUPERNOTE,
+        "Open Supernote File…",
+        true,
+        None::<&str>,
+    )?;
+    let import_supernote = MenuItem::with_id(
+        handle,
+        MENU_IMPORT_SUPERNOTE,
+        "Import from Supernote…",
+        true,
+        None::<&str>,
+    )?;
     let file_menu = Submenu::with_items(
         handle,
         "File",
@@ -82,6 +98,9 @@ fn build_menu<R: Runtime>(handle: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             &new_folder,
             &PredefinedMenuItem::separator(handle)?,
             &import,
+            &import_supernote,
+            &PredefinedMenuItem::separator(handle)?,
+            &open_supernote,
         ],
     )?;
 
@@ -192,6 +211,8 @@ fn route_menu_id(id: &str) -> MenuRoute {
         MENU_TOGGLE_EDIT => MenuRoute::Unit("menu:toggle-edit"),
         MENU_SETTINGS => MenuRoute::Unit("menu:settings"),
         MENU_IMPORT_EVERNOTE => MenuRoute::Unit("menu:import-evernote"),
+        MENU_OPEN_SUPERNOTE => MenuRoute::Unit("menu:open-supernote"),
+        MENU_IMPORT_SUPERNOTE => MenuRoute::Unit("menu:import-supernote"),
         _ => MenuRoute::None,
     }
 }
@@ -239,6 +260,8 @@ pub fn run() {
         // In-flight AI chat requests, so `ai_chat_stop` can abort one.
         // See services::llm.
         .manage(services::llm::ChatRequests::default())
+        // The `.note` file open in the Supernote viewer (one at a time).
+        .manage(services::supernote::SupernoteSession::default())
         .setup(|app| {
             services::watcher::restart_for_active_vault(app.handle());
             // Auto backup to Drive / SFTP targets (services::backup).
@@ -310,6 +333,10 @@ pub fn run() {
             commands::attachments::attachments_import_bytes,
             commands::attachments::attachments_read_image,
             commands::evernote::evernote_import,
+            commands::supernote::supernote_open,
+            commands::supernote::supernote_page,
+            commands::supernote::supernote_close,
+            commands::supernote::supernote_import,
             commands::workspace::workspace_get,
             commands::workspace::workspace_set_last_opened,
             commands::calendar::calendar_list,
@@ -371,6 +398,8 @@ mod tests {
             (MENU_AI_STOP, "menu:ai-stop"),
             (MENU_TOGGLE_EDIT, "menu:toggle-edit"),
             (MENU_IMPORT_EVERNOTE, "menu:import-evernote"),
+            (MENU_OPEN_SUPERNOTE, "menu:open-supernote"),
+            (MENU_IMPORT_SUPERNOTE, "menu:import-supernote"),
         ];
         for (id, channel) in cases {
             match route_menu_id(id) {
@@ -422,6 +451,7 @@ mod tests {
             "notes" => include_str!("commands/notes.rs"),
             "search" => include_str!("commands/search.rs"),
             "settings" => include_str!("commands/settings.rs"),
+            "supernote" => include_str!("commands/supernote.rs"),
             "sync" => include_str!("commands/sync.rs"),
             "tags" => include_str!("commands/tags.rs"),
             "tasks" => include_str!("commands/tasks.rs"),

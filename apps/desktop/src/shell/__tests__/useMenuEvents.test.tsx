@@ -139,6 +139,32 @@ describe("useMenuEvents", () => {
     expect(useUIStore.getState().pendingAction).toBe("evernoteImport");
   });
 
+  it("menu:open-supernote opens the Supernote viewer", () => {
+    render(<Harness />);
+    fire("menu:open-supernote");
+    expect(useUIStore.getState().supernoteViewerOpen).toBe(true);
+    useUIStore.setState({ supernoteViewerOpen: false });
+  });
+
+  it("menu:import-supernote opens the settings modal import flow", () => {
+    render(<Harness />);
+    fire("menu:import-supernote");
+    expect(useUIStore.getState().settingsOpen).toBe(true);
+    expect(useUIStore.getState().pendingAction).toBe("supernoteImport");
+  });
+
+  it("ignores the Supernote menu items while locked", () => {
+    render(<Harness />);
+    useAuthStore.setState({ token: null, session: null });
+    fire("menu:open-supernote");
+    fire("menu:import-supernote");
+    expect(useUIStore.getState()).toMatchObject({
+      supernoteViewerOpen: false,
+      settingsOpen: false,
+      pendingAction: null,
+    });
+  });
+
   it("menu:settings opens the settings modal", () => {
     render(<Harness />);
     expect(useUIStore.getState().settingsOpen).toBe(false);

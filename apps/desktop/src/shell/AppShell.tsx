@@ -6,6 +6,7 @@ import { CompareModal } from "../features/backup/CompareModal";
 import { HomePage } from "../features/home/HomePage";
 import { useHomeScratchpad } from "../features/home/useHomeScratchpad";
 import { SettingsModal } from "../features/settings/SettingsModal";
+import { SupernoteViewer } from "../features/supernote/SupernoteViewer";
 import { useBackupStore } from "../state/backupStore";
 import { useAuthStore } from "../state/authStore";
 import { useUIStore } from "../state/uiStore";
@@ -39,6 +40,7 @@ export function AppShell() {
   const viewMode = useUIStore((s) => s.viewMode);
   const listPanelWidth = useUIStore((s) => s.listPanelWidth);
   const settingsOpen = useUIStore((s) => s.settingsOpen);
+  const supernoteViewerOpen = useUIStore((s) => s.supernoteViewerOpen);
   const compareOpen = useBackupStore((s) => s.compareOpen);
   const locking = useAuthStore((s) => s.busy === "lock");
   const accessError = useAuthStore((s) => s.error);
@@ -99,6 +101,7 @@ export function AppShell() {
       <ChatModelPickerHost />
       {settingsOpen && <SettingsModal />}
       {compareOpen && <CompareModal />}
+      {supernoteViewerOpen && <SupernoteViewer />}
       <div className={styles.status}>
         <StatusBar />
       </div>

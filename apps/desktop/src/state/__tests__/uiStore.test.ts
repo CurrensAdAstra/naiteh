@@ -85,6 +85,21 @@ describe("uiStore", () => {
     expect(useUIStore.getState().pendingAction).toBeNull();
   });
 
+  it("requestSupernoteImport opens the settings modal and queues the action", () => {
+    useUIStore.getState().requestSupernoteImport();
+    expect(useUIStore.getState().settingsOpen).toBe(true);
+    expect(useUIStore.getState().pendingAction).toBe("supernoteImport");
+    useUIStore.getState().clearPendingAction();
+  });
+
+  it("opens and closes the Supernote viewer", () => {
+    expect(useUIStore.getState().supernoteViewerOpen).toBe(false);
+    useUIStore.getState().requestSupernoteOpen();
+    expect(useUIStore.getState().supernoteViewerOpen).toBe(true);
+    useUIStore.getState().closeSupernoteViewer();
+    expect(useUIStore.getState().supernoteViewerOpen).toBe(false);
+  });
+
   it("tracks the chat request and the model picker", () => {
     const request = { requestId: "r1", docKey: "note:notes/a.md", model: "openai@x" };
     useUIStore.getState().setChatRequest(request);

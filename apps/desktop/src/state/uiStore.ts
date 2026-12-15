@@ -36,6 +36,7 @@ const clamp = (n: number, min: number, max: number): number =>
  */
 export type PendingAction =
   | "evernoteImport"
+  | "supernoteImport"
   | "newNote"
   | "newFolder"
   | "showBackup";
@@ -77,6 +78,8 @@ interface UIState {
   editorMode: EditorMode;
   editorKind: EditorKind;
   pendingAction: PendingAction | null;
+  /** The read-only Supernote `.note` viewer overlays the whole shell. */
+  supernoteViewerOpen: boolean;
   /**
    * The vault file watcher reported an error (`vault:watch-error`): list
    * panels and the open note no longer follow changes made outside naiteh
@@ -102,6 +105,11 @@ interface UIState {
   toggleEditorMode: () => void;
   /** Open the settings modal and queue the Evernote import flow there. */
   requestEvernoteImport: () => void;
+  /** Open the settings modal and queue the Supernote import flow there. */
+  requestSupernoteImport: () => void;
+  /** Show the Supernote viewer (it opens the file picker); closes Settings. */
+  requestSupernoteOpen: () => void;
+  closeSupernoteViewer: () => void;
   /** Open the settings modal on its Backup section. */
   requestBackupSettings: () => void;
   /** Navigate to Notes and queue a new-note / new-folder dialog there. */
@@ -133,6 +141,7 @@ export const useUIStore = create<UIState>((set) => ({
   editorMode: "view",
   editorKind: "markdown",
   pendingAction: null,
+  supernoteViewerOpen: false,
   liveUpdatesUnavailable: null,
   notice: null,
   setViewMode: (mode) => set({ viewMode: mode }),
@@ -158,6 +167,11 @@ export const useUIStore = create<UIState>((set) => ({
     set((s) => ({ editorMode: s.editorMode === "view" ? "edit" : "view" })),
   requestEvernoteImport: () =>
     set({ settingsOpen: true, pendingAction: "evernoteImport" }),
+  requestSupernoteImport: () =>
+    set({ settingsOpen: true, pendingAction: "supernoteImport" }),
+  requestSupernoteOpen: () =>
+    set({ supernoteViewerOpen: true, settingsOpen: false }),
+  closeSupernoteViewer: () => set({ supernoteViewerOpen: false }),
   requestBackupSettings: () =>
     set({ settingsOpen: true, pendingAction: "showBackup" }),
   requestNewNote: () =>

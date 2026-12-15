@@ -401,7 +401,7 @@ the instance it replaces). A **meeting note** is a note whose front matter has
 `event_id: "<CalendarEvent.id>"` (plus `date`, `calendar`, optional `time`);
 `calendar_event_note` creates them under `notes/meetings/`.
 
-## Attachments, Workspace, Evernote import
+## Attachments, Workspace, Evernote import, Supernote
 
 ```rust
 pub struct AttachmentImport {
@@ -424,5 +424,21 @@ pub struct EvernoteImportReport {
 pub struct EvernoteImportedNote {
     pub source_title: String, pub rel_path: String,
     pub warnings: Vec<String>,  // e.g. dropped ink resources
+}
+
+pub struct SupernoteDoc {       // the .note file open in the viewer
+    pub doc_id: u64,            // handle for supernote_page / _close / _import
+    pub file_name: String, pub page_count: u32,
+    pub page_width: u32, pub page_height: u32,   // first page, pixels
+}
+pub struct SupernoteImportReport {
+    pub imported_count: u32, pub failed_count: u32,
+    pub notes: Vec<SupernoteImportedNote>, pub errors: Vec<String>,
+}
+pub struct SupernoteImportedNote {
+    pub source_title: String,   // file name without extension
+    pub rel_path: String,       // notes/supernote/<slug>/index.md
+    pub page_count: u32,
+    pub warnings: Vec<String>,  // "page N: …" for damaged / skipped layers
 }
 ```

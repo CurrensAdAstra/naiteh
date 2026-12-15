@@ -165,7 +165,8 @@ escape). Returned `relPath` values always use forward slashes.
 
 ## File names and slugs
 
-- **New notes** (`notes_create`) and **Evernote imports** derive the file /
+- **New notes** (`notes_create`), **Evernote imports** and **Supernote
+  imports** (from the `.note` file name) derive the file /
   folder name from the title with `notes::slugify`: alphanumerics (any
   script) lower-cased, every run of other characters collapsed to one `-`,
   leading `-` trimmed; capped at **80 characters and 150 UTF-8 bytes**
@@ -177,7 +178,14 @@ escape). Returned `relPath` values always use forward slashes.
   `CONIN$`, `CONOUT$`, `COM0`–`COM9`, `LPT0`–`LPT9`, case-insensitive, also
   with an extension) gets `-note` appended (`con` → `con-note`) on every OS,
   so vaults stay portable. Collisions get `-1`, `-2`, … (`notes_create`) or
-  `-2`, `-3`, … (Evernote).
+  `-2`, `-3`, … (Evernote, Supernote).
+- **Supernote imports** are bundles like Evernote's:
+  `notes/supernote/<slug>/index.md` with one greyscale PNG per page beside
+  it, named `page-001.png`, `page-002.png`, …. `index.md` has front matter
+  `title` (the file name), `created` (the source file's modification time),
+  `imported_from: supernote`, optional `import_warnings`, and a body of
+  `![Page N](page-NNN.png)` links in page order. See
+  [IPC API](ipc-api.md#supernote).
 - **Temporary names**: every write goes through a hidden sibling
   `.<name>.tmp.<pid>-<nanos>-<n>` (a case-only rename uses `.rename.`) that is
   renamed over the target. When that would exceed 255 bytes, `<name>` is cut
@@ -240,7 +248,8 @@ and timestamps fall back to filesystem mtime.
 > `title`, `tags`, `pinned`, `event_id`, `created`, `source_url`, `clip_type` and
 > `imported_from` (the last four classify web clippings and date timeline
 > entries; see `services/index.rs`). `updated`, `author` and `import_warnings`
-> are written by the Evernote importer but ignored when reading.
+> are written by the Evernote importer (`import_warnings` also by the
+> Supernote importer) but ignored when reading.
 
 A future field `date: YYYY-MM-DD` is reserved for v1.5 (assign arbitrary notes to
 specific calendar days, Agenda-style). v1 does not implement this — only journal

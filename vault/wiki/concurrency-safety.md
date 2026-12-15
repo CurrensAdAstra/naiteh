@@ -17,7 +17,9 @@ pinned: false
   (`services/vault_lock.rs`) before doing any work. `evernote_import` is the
   one writer that takes it **per note** (from its blocking thread via
   `blocking_lock`, held only while that note's files are written) rather than
-  for the whole run, so autosave keeps working during a long import. Read-only commands
+  for the whole run, so autosave keeps working during a long import;
+  `supernote_import` likewise takes it **per file write** and renders pages
+  outside it. Read-only commands
   (`notes_read` / `notes_list`, `journal_open`, `tags_*`, `search_text`,
   `attachments_read_image`, `sync_status`, `sync_list_conflicts`) do not lock; atomic-write semantics mean
   they may observe the previous version, never a torn write. Machine-local

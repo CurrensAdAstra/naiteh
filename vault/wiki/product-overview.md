@@ -32,6 +32,10 @@ pinned: false
    backed by Git under the hood; the UI never says "Git", only "Sync" or
    "Backup".
 5. **Tagging** — cross-cutting organization in addition to folders.
+   **Supernote notebooks**: a read-only viewer for Ratta Supernote `.note`
+   handwriting files (File ▸ Open Supernote File…) and an import that turns a
+   notebook into a note with one image per page (see
+   [IPC API](ipc-api.md#supernote)). No handwriting recognition.
 6. **AI chat (opt-in)** — chat with an LLM *inside a note*, a port of the
    [chatgpt-md](https://github.com/bramses/chatgpt-md) Obsidian plugin
    (MIT, by Bram Adams) with its document format unchanged. A chat note is
