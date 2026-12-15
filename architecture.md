@@ -200,6 +200,7 @@ naiteh/
                 │   ├── auth.rs          ← AuthAccess, AuthSession, LoginResult,
                 │   │                      AuditLogEntry (audit-only role shape)
                 │   ├── evernote.rs      ← EvernoteImportReport, …Note
+                │   ├── supernote.rs     ← SupernoteDoc, SupernoteImportReport, …Note
                 │   ├── journal.rs       ← DayMeta, Journal*Result,
                 │   │                      TimelineItem, TimelineDay
                 │   ├── note.rs          ← NoteMeta
@@ -216,6 +217,7 @@ naiteh/
                     ├── credentials.rs  ← OS credential references + safe migration
                     ├── evernote/       ← streaming .enex reader, ENML→MD, importer
                     ├── fs.rs           ← atomic writes, run_blocking
+                    ├── supernote/      ← .note parser, page renderer (PNG), importer, viewer session
                     ├── fs_naming.rs    ← shared sanitize/MIME/label helpers
                     ├── git.rs          ← phased sync: prepare / fetch / integrate / push
                     ├── hooks.rs        ← CLI hooks (on-note-save / on-journal-save / on-sync)
@@ -572,6 +574,8 @@ payloads are listed in the wiki's
 | File          | New Note            | Cmd/Ctrl+N        | Notes panel new-note prompt |
 | File          | New Folder          | Cmd/Ctrl+Shift+N  | Notes panel new-folder prompt |
 | File          | Import from Evernote… | —               | Settings modal import flow |
+| File          | Import from Supernote… | —              | Settings modal Supernote import flow |
+| File          | Open Supernote File… | —                | Read-only `.note` viewer (file picker) |
 | View          | Home                | Cmd/Ctrl+0        | Open the home dashboard |
 | View          | Journal … Sync      | Cmd/Ctrl+1 … 6    | Switch `ViewMode` |
 | View          | Command Palette…    | Cmd/Ctrl+P        | Open the palette |
@@ -586,7 +590,7 @@ Settings is **not** a `ViewMode`; it is a full-screen modal
 the app menu (Cmd/Ctrl+,), the Activity Bar gear, the status-bar settings
 control, or the palette. It mirrors the Obsidian settings layout: a
 left section nav (Vault, Backup, Appearance, Editor, Web Clipping, AI,
-Import from Evernote, Security and Audit Log; no Administration group)
+Import (Evernote and Supernote), Security and Audit Log; no Administration group)
 beside a scrolling column of "name + description →
 control" rows. Backup is explanatory: it walks through backing the vault up
 with Google Drive for desktop (showing the vault path with a copy button),
@@ -788,6 +792,10 @@ Historical scope: the account/login milestones below are superseded by the
   (50 MiB cap), stored under `attachments/`
 - Evernote `.enex` import (notebook → folder, ENML → Markdown) with
   per-note progress events, reachable from File ▸ Import
+- Supernote `.note` notebooks: read-only page viewer (`features/supernote/`,
+  paging and zoom) and import as `notes/supernote/<slug>/index.md` with one
+  PNG per page, read by an in-tree Rust parser (`services/supernote/`); no
+  handwriting recognition
 - Notes folder management (create / rename / delete, empty dirs shown)
 - Sync conflict-resolution UI (keep mine / keep theirs)
 - Historical auth hardening (superseded by §4.1): Argon2id passwords + in-memory
